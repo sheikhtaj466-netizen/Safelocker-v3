@@ -8,11 +8,12 @@ import {
 import { Feather } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient'; 
 import * as Haptics from 'expo-haptics';
-import { BlurView } from 'expo-blur'; // 🔥 Added for Premium Info Popup
+import { BlurView } from 'expo-blur';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { ThemeContext } from '../ThemeContext';
-import { updateSetting, getSettings } from '../utils/storage'; 
+import { updateSetting, getSettings, logActivity } from '../utils/storage'; 
+import { showAppAlert } from '../components/AppAlertModal';
 
 const API_BASE_URL = 'https://safelockers.sheikhtaj3010.workers.dev';
 
@@ -22,61 +23,77 @@ const BP_COLORS = {
   bg: '#FAFAFB', cardBorder: '#E5E7EB', modalBorder: '#FECACA'
 };
 
-const OTPInputBox = ({ value, setValue, inputRef, isDark, themeColors, isDanger }) => (
-  <View style={styles.otpContainer}>
-    <Pressable style={styles.otpContainerInner} onPress={() => inputRef.current?.focus()}>
-      <View style={[styles.otpPressableArea, {pointerEvents: 'none'}]}>
-        {[0, 1, 2, 3, 4, 5].map((index) => {
-          const isActive = value.length === index;
-          const isFilled = value.length > index;
-          const activeColor = isDanger ? themeColors.danger : themeColors.primary;
-          return (
-            <View key={index} style={[styles.otpDigitBoxCompact, { 
-              backgroundColor: isDark ? themeColors.inputBg : '#F9FAFB', 
-              borderColor: isActive ? activeColor : (isFilled ? activeColor + '50' : 'transparent') 
-            }]}>
-              <Text style={[styles.otpDigitText, { color: isDark ? '#FFF' : '#111827' }]}>{value[index] || ''}</Text>
-            </View>
-          );
-        })}
-      </View>
-      <TextInput 
-        ref={inputRef} 
-        style={[StyleSheet.absoluteFillObject, { opacity: 0 }]} 
-        keyboardType="number-pad" 
-        maxLength={6} 
-        value={value} 
-        onChangeText={setValue} 
-        caretHidden={true} 
-        autoCorrect={false} 
-        blurOnSubmit={false}
-        color="transparent"
-      />
-    </Pressable>
-  </View>
-);
+const OTPInputBox = ({ value, setValue, inputRef, isDark, themeColors, isDanger }) => {
+  const activeColor = isDanger ? '#EF4444' : (themeColors?.primary || '#6C5CE7');
+  return (
+    <View style={styles.otpContainer}>
+      <Pressable style={styles.otpContainerInner} onPress={() => inputRef.current?.focus()}>
+        <View style={[styles.otpPressableArea, { pointerEvents: 'none' }]}>
+          {[0, 1, 2, 3, 4, 5].map((index) => {
+            const isActive = value.length === index;
+            const isFilled = value.length > index;
+            return (
+              <View key={index} style={[styles.otpDigitBoxCompact, { 
+                backgroundColor: isDark ? '#1E293B' : '#F8FAFC', 
+                borderColor: isActive ? activeColor : (isFilled ? activeColor + '60' : (isDark ? '#334155' : '#E2E8F0')) 
+              }]}>
+                <Text style={[styles.otpDigitText, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>{value[index] || ''}</Text>
+              </View>
+            );
+          })}
+        </View>
+        <TextInput 
+          ref={inputRef} 
+          style={[StyleSheet.absoluteFillObject, { opacity: 0 }]} 
+          keyboardType="number-pad" 
+          maxLength={6} 
+          value={value} 
+          onChangeText={(v) => setValue(v.replace(/[^0-9]/g, ''))} 
+          caretHidden={true} 
+          autoCorrect={false} 
+          blurOnSubmit={false}
+        />
+      </Pressable>
+    </View>
+  );
+};
 
-const fetchWithRetry = async (url, options = {}, retries = 5) => {
+// Cloudflare me APP_API_SECRET set karne ke baad same key EXPO_PUBLIC_API_SECRET me daalna
+const APP_API_SECRET = process.env.EXPO_PUBLIC_API_SECRET || '';
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+const safeJson = async (res) => {
+  const txt = await res.text();
+  try { return JSON.parse(txt); }
+  catch (e) { return { success: false, message: 'Server returned an unexpected response.' }; }
+};
+
+const fetchWithRetry = async (url, options = {}, retries = 2) => {
   const customHeaders = {
     'Accept': 'application/json',
     'Content-Type': 'application/json',
+    ...(APP_API_SECRET ? { 'X-SafeLocker-Key': APP_API_SECRET } : {}),
     ...(options.headers || {})
   };
 
   for (let i = 0; i < retries; i++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
     try {
-      const response = await fetch(url, { ...options, headers: customHeaders });
-      return response; 
+      const response = await fetch(url, { ...options, headers: customHeaders, signal: controller.signal });
+      clearTimeout(timer);
+      return response;
     } catch (error) {
+      clearTimeout(timer);
       if (i === retries - 1) {
-        throw new Error("Server is unreachable after multiple attempts. Please try again.");
+        throw new Error(error?.name === 'AbortError' ? "Request timed out. Check your internet." : "Unable to reach security server. Please check your internet connection.");
       }
-      await new Promise(resolve => setTimeout(resolve, 5000));
+      await new Promise(resolve => setTimeout(resolve, 1500));
     }
   }
 };
 
-export default function EmailSetupScreen({ navigation }) {
+export default function EmailSetupScreen({ route, navigation }) {
   const { isDark, themeColors } = useContext(ThemeContext);
   const primaryColor = themeColors?.primary || '#12C7B2';
   
@@ -94,6 +111,42 @@ export default function EmailSetupScreen({ navigation }) {
 
   const [timeLeft, setTimeLeft] = useState(30);
   const [isSuccess, setIsSuccess] = useState(false);
+  const [showFullEmail, setShowFullEmail] = useState(false);
+  const [isTestingMail, setIsTestingMail] = useState(false);
+
+  const handleQuickTestMail = async () => {
+    if (!currentEmail || isTestingMail) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setIsTestingMail(true);
+    try {
+      const nowTime = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+      const res = await fetchWithRetry(`${API_BASE_URL}/send-test-mail`, {
+        method: 'POST',
+        body: JSON.stringify({
+          email: currentEmail,
+          templateData: {
+            subject: '✅ SafeLocker v3.0: Recovery Email Active',
+            heading: 'Recovery Email Operational',
+            body: 'Your recovery email is securely linked with SafeLocker v3.0.\n\nAll future Master PIN reset codes and encrypted backup verification OTPs will be delivered to this inbox.',
+            statusBadge: 'Verified & Active Channel',
+            context: `Source: Recovery Email Screen\nSecurity: AES-256 Zero-Knowledge\nTime: ${nowTime} IST`,
+            footer: 'SafeLocker v3.0 Security Engine'
+          }
+        })
+      });
+      const data = await safeJson(res);
+      setIsTestingMail(false);
+      if (data.success) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        showAppAlert('Test Mail Sent ✓', `A verification email has been sent to ${maskEmailSmart(currentEmail)}. Please check your inbox.`);
+      } else {
+        showAppAlert('Test Failed', data.message || 'Could not send test email.');
+      }
+    } catch (e) {
+      setIsTestingMail(false);
+      showAppAlert('Network Error', e.message);
+    }
+  };
 
   const [changeEmailModalVisible, setChangeEmailModalVisible] = useState(false); 
   const [removeEmailModalVisible, setRemoveEmailModalVisible] = useState(false); 
@@ -101,7 +154,6 @@ export default function EmailSetupScreen({ navigation }) {
   const [showRemoveCongratsModal, setShowRemoveCongratsModal] = useState(false); 
   const [showOnboardingCompleteModal, setShowOnboardingCompleteModal] = useState(false);
   
-  // 💡 STATE FOR INFO POPUP
   const [infoModalVisible, setInfoModalVisible] = useState(false);
 
   const [showSecureSessionWarning, setShowSecureSessionWarning] = useState(false);
@@ -133,14 +185,20 @@ export default function EmailSetupScreen({ navigation }) {
 
   const loadEmailData = async () => {
     try {
-      const savedEmail = await AsyncStorage.getItem('SAFEGALLERY_RECOVERY_EMAIL');
-      const isVerified = await AsyncStorage.getItem('SAFEGALLERY_EMAIL_VERIFIED');
+      const savedEmail = await AsyncStorage.getItem('SAFEGALLERY_RECOVERY_EMAIL') || await AsyncStorage.getItem('RECOVERY_EMAIL');
+      const isVerified = await AsyncStorage.getItem('SAFEGALLERY_EMAIL_VERIFIED') || await AsyncStorage.getItem('EMAIL_VERIFIED');
       if (savedEmail && isVerified === 'true') {
-        setCurrentEmail(savedEmail); setViewState('MANAGE');
+        isFirstTimeSetup.current = false;
+        setCurrentEmail(savedEmail); 
+        setViewState('MANAGE');
       } else { 
-        isFirstTimeSetup.current = true; setViewState('ADD'); 
+        isFirstTimeSetup.current = !!route?.params?.isFromOnboarding; 
+        setViewState('ADD'); 
       }
-    } catch (e) { isFirstTimeSetup.current = true; setViewState('ADD'); }
+    } catch (e) { 
+      isFirstTimeSetup.current = !!route?.params?.isFromOnboarding; 
+      setViewState('ADD'); 
+    }
   };
 
   useEffect(() => {
@@ -151,13 +209,14 @@ export default function EmailSetupScreen({ navigation }) {
   }, [viewState, timeLeft, isSuccess]);
 
   useEffect(() => { if (otp.length === 6 && !isLoading && !isSuccess) verifyOtp(); }, [otp]);
+  useEffect(() => { if (changeEmailModalVisible && oldOtp.length === 6 && !isChangingEmail) verifyOldOtp(); }, [oldOtp, changeEmailModalVisible]);
+  useEffect(() => { if (removeEmailModalVisible && removeOtp.length === 6 && !isRemovingEmail) verifyRemoveOtp(); }, [removeOtp, removeEmailModalVisible]);
 
   const restoreLockStateSafe = async () => { 
     if (lockWasOnRef.current) { await updateSetting('lockOnExit', true); lockWasOnRef.current = false; } 
     global.activeFlow = 'NORMAL'; global.ignoreAppLock = false; global.isAuthenticating = false;
   };
 
-  // 💡 INFO POPUP CONTROLS
   const showInfoPopup = () => {
     setInfoModalVisible(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -194,20 +253,20 @@ export default function EmailSetupScreen({ navigation }) {
   const sendOtp = async () => {
     Keyboard.dismiss(); 
     const cleanEmail = newEmail.toLowerCase().trim();
-    if (!cleanEmail.includes('@')) return Alert.alert('Invalid', 'Please enter a valid email address.');
-    if (cleanEmail === currentEmail) return Alert.alert('Already Linked', 'This email is already linked.');
+    if (!EMAIL_REGEX.test(cleanEmail)) return showAppAlert('Invalid', 'Please enter a valid email address.');
+    if (cleanEmail === currentEmail) return showAppAlert('Already Linked', 'This email is already linked.');
 
     setIsLoading(true); setLoadingText('Connecting to server...'); 
     try {
       const res = await fetchWithRetry(`${API_BASE_URL}/send-otp`, { method: 'POST', body: JSON.stringify({ email: cleanEmail, otpType: 'VERIFY_EMAIL' }) });
-      const data = await res.json();
+      const data = await safeJson(res);
       setIsLoading(false); setLoadingText('');
       if (data.success) {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         global.otpSessionActive = true; global.otpSessionExpiry = Date.now() + 5 * 60000; 
         setViewState('OTP'); setTimeLeft(30); setOtp(''); setTimeout(() => otpInputRef.current?.focus(), 600); 
-      } else { Alert.alert('Email Error', data.message || 'Could not send OTP.'); }
-    } catch (e) { setIsLoading(false); setLoadingText(''); Alert.alert('Connection Failed', e.message); }
+      } else { showAppAlert('Email Error', data.message || 'Could not send OTP.'); }
+    } catch (e) { setIsLoading(false); setLoadingText(''); showAppAlert('Connection Failed', e.message); }
   };
 
   const verifyOtp = async () => {
@@ -215,11 +274,15 @@ export default function EmailSetupScreen({ navigation }) {
     try {
       const cleanEmail = newEmail.toLowerCase().trim();
       const res = await fetchWithRetry(`${API_BASE_URL}/verify-otp`, { method: 'POST', body: JSON.stringify({ email: cleanEmail, otp }) });
-      const data = await res.json();
+      const data = await safeJson(res);
       if (data.success) {
-        await AsyncStorage.setItem('SAFEGALLERY_RECOVERY_EMAIL', cleanEmail); await AsyncStorage.setItem('RECOVERY_EMAIL', cleanEmail);
+        await AsyncStorage.setItem('SAFEGALLERY_RECOVERY_EMAIL', cleanEmail); 
+        await AsyncStorage.setItem('RECOVERY_EMAIL', cleanEmail);
         await AsyncStorage.setItem('SAFEGALLERY_EMAIL_VERIFIED', 'true');
-        await updateSetting('recoveryEmail', cleanEmail); await updateSetting('emailRecovery', true);
+        await AsyncStorage.setItem('EMAIL_VERIFIED', 'true');
+        await updateSetting('recoveryEmail', cleanEmail); 
+        await updateSetting('emailRecovery', true);
+        await logActivity('Security', 'RECOVERY_EMAIL_LINKED', `Verified recovery email (${maskEmailSmart(cleanEmail)}).`, 'IMPORTANT');
 
         setCurrentEmail(cleanEmail); global.otpSessionActive = false; setIsLoading(false); setIsSuccess(true);
         runSmileAnimationFlow();
@@ -227,12 +290,12 @@ export default function EmailSetupScreen({ navigation }) {
         setTimeout(() => {
           setShowCongratsModal(false); scaleAnim.setValue(0); smileSlideAnim.setValue(-100); setIsSuccess(false);
           if (isFirstTimeSetup.current) { setShowOnboardingCompleteModal(true); } else { setViewState('MANAGE'); }
-        }, 2200); 
+        }, 2000); 
       } else { 
         setIsLoading(false); setOtp(''); Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error); 
-        Alert.alert('Verification Failed', data.message || 'Incorrect OTP entered.'); setTimeout(() => otpInputRef.current?.focus(), 300); 
+        showAppAlert('Verification Failed', data.message || 'Incorrect OTP entered.'); setTimeout(() => otpInputRef.current?.focus(), 300); 
       }
-    } catch (error) { setIsLoading(false); setOtp(''); Alert.alert('Network Error', error.message); }
+    } catch (error) { setIsLoading(false); setOtp(''); showAppAlert('Network Error', error.message); }
   };
 
   const handleSecurePreCheck = async (actionType) => {
@@ -261,60 +324,61 @@ export default function EmailSetupScreen({ navigation }) {
     setIsMainActionLoading(true);
     try {
       const res = await fetchWithRetry(`${API_BASE_URL}/send-otp`, { method: 'POST', body: JSON.stringify({ email: currentEmail, otpType: 'VERIFY_EMAIL' }) });
-      const data = await res.json();
+      const data = await safeJson(res);
       setIsMainActionLoading(false);
       if (data.success) {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         global.activeFlow = 'OTP_FLOW'; global.ignoreAppLock = true;
         setOldOtp(''); setChangeEmailModalVisible(true);
         Animated.spring(changeEmailScaleAnim, { toValue: 1, tension: 50, friction: 7, useNativeDriver: true }).start();
-      } else { Alert.alert('Error', data.message || 'Failed to send OTP.'); }
-    } catch (e) { setIsMainActionLoading(false); Alert.alert('Network Error', e.message); }
+      } else { showAppAlert('Error', data.message || 'Failed to send OTP.'); }
+    } catch (e) { setIsMainActionLoading(false); showAppAlert('Network Error', e.message); }
   };
 
   const verifyOldOtp = async () => {
     Keyboard.dismiss();
-    if (oldOtp.length !== 6) return Alert.alert('Invalid', 'Enter 6-digit OTP.');
+    if (oldOtp.length !== 6) return showAppAlert('Invalid', 'Enter 6-digit OTP.');
     setIsChangingEmail(true);
     try {
       const res = await fetchWithRetry(`${API_BASE_URL}/verify-otp`, { method: 'POST', body: JSON.stringify({ email: currentEmail, otp: oldOtp }) });
-      const data = await res.json();
+      const data = await safeJson(res);
       setIsChangingEmail(false);
       if (data.success) {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         setChangeEmailModalVisible(false); changeEmailScaleAnim.setValue(0);
         await restoreLockStateSafe(); 
-        setNewEmail(''); isFirstTimeSetup.current = true; setViewState('ADD');
-      } else { Alert.alert('Error', data.message || 'Wrong OTP'); setOldOtp(''); setTimeout(() => oldOtpInputRef.current?.focus(), 300); }
-    } catch (e) { setIsChangingEmail(false); Alert.alert('Error', e.message); }
+        setNewEmail(''); isFirstTimeSetup.current = false; setViewState('ADD');
+      } else { showAppAlert('Error', data.message || 'Wrong OTP'); setOldOtp(''); setTimeout(() => oldOtpInputRef.current?.focus(), 300); }
+    } catch (e) { setIsChangingEmail(false); showAppAlert('Error', e.message); }
   };
 
   const initiateRemoveEmail = async () => {
     setIsRemoveActionLoading(true);
     try {
       const res = await fetchWithRetry(`${API_BASE_URL}/send-otp`, { method: 'POST', body: JSON.stringify({ email: currentEmail, otpType: 'VERIFY_EMAIL' }) });
-      const data = await res.json();
+      const data = await safeJson(res);
       setIsRemoveActionLoading(false);
       if (data.success) {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         global.activeFlow = 'OTP_FLOW'; global.ignoreAppLock = true;
         setRemoveOtp(''); setRemoveEmailModalVisible(true);
         Animated.spring(removeEmailScaleAnim, { toValue: 1, tension: 50, friction: 7, useNativeDriver: true }).start();
-      } else { Alert.alert('Error', data.message || 'Failed to send OTP.'); }
-    } catch (e) { setIsRemoveActionLoading(false); Alert.alert('Network Error', e.message); }
+      } else { showAppAlert('Error', data.message || 'Failed to send OTP.'); }
+    } catch (e) { setIsRemoveActionLoading(false); showAppAlert('Network Error', e.message); }
   };
 
   const verifyRemoveOtp = async () => {
     Keyboard.dismiss();
-    if (removeOtp.length !== 6) return Alert.alert('Invalid', 'Enter 6-digit OTP.');
+    if (removeOtp.length !== 6) return showAppAlert('Invalid', 'Enter 6-digit OTP.');
     setIsRemovingEmail(true);
     try {
       const res = await fetchWithRetry(`${API_BASE_URL}/verify-otp`, { method: 'POST', body: JSON.stringify({ email: currentEmail, otp: removeOtp }) });
-      const data = await res.json();
+      const data = await safeJson(res);
       setIsRemovingEmail(false);
       if (data.success) {
-        await AsyncStorage.multiRemove(['RECOVERY_EMAIL', 'SAFEGALLERY_RECOVERY_EMAIL', 'SAFEGALLERY_EMAIL_VERIFIED']);
-        await updateSetting('recoveryEmail', ''); await updateSetting('emailRecovery', false); 
+          await AsyncStorage.multiRemove(['RECOVERY_EMAIL', 'EMAIL_VERIFIED', 'SAFEGALLERY_RECOVERY_EMAIL', 'SAFEGALLERY_EMAIL_VERIFIED']);
+        await updateSetting('recoveryEmail', ''); await updateSetting('emailRecovery', false);
+        await logActivity('Security', 'RECOVERY_EMAIL_REMOVED', 'Recovery email was unlinked from vault.', 'CRITICAL');
         await restoreLockStateSafe(); 
         setRemoveEmailModalVisible(false); removeEmailScaleAnim.setValue(0);
         runSadAnimationFlow();
@@ -322,23 +386,23 @@ export default function EmailSetupScreen({ navigation }) {
           setShowRemoveCongratsModal(false); sadScaleAnim.setValue(0); sadSlideAnim.setValue(-100); 
           setCurrentEmail(''); setNewEmail(''); isFirstTimeSetup.current = true; setViewState('ADD'); 
         }, 2200); 
-      } else { Alert.alert('Error', data.message || 'Wrong OTP'); setRemoveOtp(''); setTimeout(() => removeOtpInputRef.current?.focus(), 300); }
-    } catch (e) { setIsRemovingEmail(false); Alert.alert('Error', e.message); }
+      } else { showAppAlert('Error', data.message || 'Wrong OTP'); setRemoveOtp(''); setTimeout(() => removeOtpInputRef.current?.focus(), 300); }
+    } catch (e) { setIsRemovingEmail(false); showAppAlert('Error', e.message); }
   };
 
   const handleBackPress = () => {
     Keyboard.dismiss();
-    if (isFirstTimeSetup.current && viewState === 'ADD') { Alert.alert("Action Required", "Linking an email is mandatory to secure your vault against data loss."); return; }
+    if (isFirstTimeSetup.current && viewState === 'ADD') { showAppAlert("Action Required", "Linking an email is mandatory to secure your vault against data loss."); return; }
     global.otpSessionActive = false;
     if (viewState === 'OTP') setViewState('ADD');
     else if (viewState === 'ADD' && currentEmail) setViewState('MANAGE');
     else navigation.goBack();
   };
 
-  if (viewState === 'LOADING') return (<View style={[styles.container, {backgroundColor: isDark ? themeColors.background : '#FAFAFB', justifyContent: 'center', alignItems: 'center'}]}><ActivityIndicator size="large" color={themeColors.primary} /></View>);
+  if (viewState === 'LOADING') return (<View style={[styles.container, {backgroundColor: isDark ? '#020617' : '#F8FAFC', justifyContent: 'center', alignItems: 'center'}]}><ActivityIndicator size="large" color={themeColors.primary} /></View>);
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#121212' : '#FAFAFB' }]}>
+    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#020617' : '#F8FAFC' }]}>
       
       {/* 🚀 PREMIUM INFO GUIDE OVERLAY (I-BUTTON POPUP) */}
       {infoModalVisible && (
@@ -391,56 +455,133 @@ export default function EmailSetupScreen({ navigation }) {
         </Modal>
       )}
 
-      {/* 🔥 SYMMETRIC HEADER WITH I-BUTTON */}
+      {/* HEADER */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={handleBackPress} style={[styles.backBtn, { backgroundColor: isDark ? themeColors.inputBg : '#FFFFFF' }]}>
-          <Feather name="arrow-left" size={22} color={isDark ? '#FFF' : '#111827'} />
+        <TouchableOpacity onPress={handleBackPress} style={[styles.backBtn, { backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderColor: isDark ? '#1E293B' : '#E2E8F0' }]}>
+          <Feather name="arrow-left" size={20} color={isDark ? '#F8FAFC' : '#0F172A'} />
         </TouchableOpacity>
         
-        <Text style={[styles.headerTitle, { color: isDark ? '#FFF' : '#111827' }]}>Recovery Email</Text>
+        <Text style={[styles.headerTitle, { color: isDark ? '#F8FAFC' : '#0F172A', fontWeight: '800' }]}>Recovery Email</Text>
         
-        {/* Right Info Button (Shows only on OTP screen) */}
-        {viewState === 'OTP' ? (
-          <TouchableOpacity onPress={showInfoPopup} style={[styles.backBtn, { backgroundColor: isDark ? themeColors.inputBg : '#FFFFFF' }]}>
-            <Feather name="info" size={22} color={isDark ? '#FFF' : '#111827'} />
-          </TouchableOpacity>
-        ) : (
-          <View style={{ width: 44, height: 44 }} />
-        )}
+        <TouchableOpacity onPress={showInfoPopup} style={[styles.backBtn, { backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderColor: isDark ? '#1E293B' : '#E2E8F0' }]}>
+          <Feather name="info" size={20} color={primaryColor} />
+        </TouchableOpacity>
       </View>
 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           
+                  {/* 🚀 ULTRA-PREMIUM LUXURY "MANAGE" SCREEN v3.0 */}
           {viewState === 'MANAGE' && (
-            <View style={styles.centerBlock}>
-              <View style={[styles.premiumManageCard, { backgroundColor: isDark ? themeColors.card : '#FFFFFF', borderColor: isDark ? themeColors.separator : '#E5E7EB' }]}>
-                
-                <View style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24}}>
-                  <View style={{flexDirection: 'row', alignItems: 'center'}}>
-                    <View style={[styles.iconShieldSmall, { backgroundColor: themeColors.primary + '15' }]}><Feather name="mail" size={20} color={themeColors.primary} /></View>
-                    <Text style={{fontSize: 13, fontWeight: '800', color: themeColors.textLight, letterSpacing: 1.5, marginLeft: 12}}>RECOVERY LINKED</Text>
-                  </View>
-                  <View style={styles.premiumVerifiedBadge}>
-                    <Feather name="check-circle" size={12} color="#10B981" style={{marginRight: 4}}/>
-                    <Text style={styles.premiumVerifiedText}>Secured</Text>
-                  </View>
-                </View>
-                
-                <Text style={[styles.premiumEmailText, { color: isDark ? '#FFF' : '#111827' }]}>{maskEmailSmart(currentEmail)}</Text>
-                
-                <View style={styles.actionRowGrid}>
-                  <TouchableOpacity style={[styles.premiumActionBtn, { backgroundColor: isDark ? themeColors.inputBg : '#F3F4F6' }]} onPress={() => handleSecurePreCheck('CHANGE_EMAIL')} disabled={isMainActionLoading}>
-                    {isMainActionLoading ? <ActivityIndicator color={themeColors.primary} /> : <><Feather name="edit-2" size={16} color={themeColors.primary} style={{marginRight: 8}}/><Text style={[styles.premiumActionText, { color: themeColors.primary }]}>Update</Text></>}
-                  </TouchableOpacity>
-                  
-                  <TouchableOpacity style={[styles.premiumActionBtn, { backgroundColor: themeColors.danger + '10' }]} onPress={() => handleSecurePreCheck('REMOVE_EMAIL')} disabled={isRemoveActionLoading}>
-                    {isRemoveActionLoading ? <ActivityIndicator color={themeColors.danger} /> : <><Feather name="trash-2" size={16} color={themeColors.danger} style={{marginRight: 8}}/><Text style={[styles.premiumActionText, { color: themeColors.danger }]}>Remove</Text></>}
-                  </TouchableOpacity>
+            <View style={{ width: '100%', alignItems: 'center', paddingBottom: 36, marginTop: 6 }}>
+              
+              {/* Top Status Pill */}
+              <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#10B98115', borderColor: '#10B98135', borderWidth: 1, paddingHorizontal: 12, paddingVertical: 5, borderRadius: 100, marginBottom: 18 }}>
+                <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: '#10B981', marginRight: 6 }} />
+                <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#10B981', letterSpacing: 0.8 }}>ZERO-KNOWLEDGE RECOVERY ACTIVE</Text>
+              </View>
+
+              {/* Double-Ring Glowing Shield Emblem */}
+              <View style={{ width: 96, height: 96, borderRadius: 32, backgroundColor: primaryColor + '12', justifyContent: 'center', alignItems: 'center', marginBottom: 20, borderWidth: 1, borderColor: primaryColor + '28' }}>
+                <View style={{ width: 66, height: 66, borderRadius: 22, backgroundColor: primaryColor, justifyContent: 'center', alignItems: 'center', shadowColor: primaryColor, shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.35, shadowRadius: 14, elevation: 8 }}>
+                  <Feather name="shield" size={30} color="#FFF" />
                 </View>
               </View>
+
+              <Text style={[styles.title, { color: isDark ? '#F8FAFC' : '#0F172A', fontSize: 26, marginBottom: 6 }]}>Vault Secured</Text>
+              <Text style={[styles.subtitle, { color: isDark ? '#94A3B8' : '#64748B', paddingHorizontal: 12, marginBottom: 24 }]}>
+                Your recovery email is linked and encrypted. It authorizes PIN resets and backup unlocks.
+              </Text>
+
+              {/* Luxury Email Identity Card with Show/Hide Eye Toggle */}
+              <View style={{ width: '100%', backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderRadius: 24, padding: 22, marginBottom: 20, borderWidth: 1, borderColor: isDark ? '#1E293B' : '#E2E8F0', shadowColor: '#000', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.05, shadowRadius: 20, elevation: 4 }}>
+                
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#10B98115', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 100 }}>
+                    <Feather name="check-circle" size={14} color="#10B981" />
+                    <Text style={{ fontSize: 11, fontWeight: '800', color: '#10B981', letterSpacing: 0.8, marginLeft: 6, textTransform: 'uppercase' }}>Verified Identity</Text>
+                  </View>
+
+                  <TouchableOpacity 
+                    onPress={() => { Haptics.selectionAsync(); setShowFullEmail(!showFullEmail); }}
+                    style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 100, backgroundColor: isDark ? '#1E293B' : '#F1F5F9' }}
+                  >
+                    <Feather name={showFullEmail ? "eye-off" : "eye"} size={13} color={isDark ? '#94A3B8' : '#64748B'} />
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: isDark ? '#94A3B8' : '#64748B', marginLeft: 5 }}>
+                      {showFullEmail ? 'Hide' : 'Show'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                <Text style={{ fontSize: 20, fontWeight: '800', color: isDark ? '#F8FAFC' : '#0F172A', letterSpacing: -0.3, marginBottom: 18 }} numberOfLines={1} adjustsFontSizeToFit>
+                  {showFullEmail ? currentEmail : maskEmailSmart(currentEmail)}
+                </Text>
+
+                {/* Active Security Features Mini-Pills */}
+                <View style={{ borderTopWidth: 1, borderTopColor: isDark ? '#1E293B' : '#F1F5F9', paddingTop: 14, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: isDark ? '#1E293B' : '#F8FAFC', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10 }}>
+                    <Feather name="key" size={12} color={primaryColor} style={{ marginRight: 5 }} />
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: isDark ? '#CBD5E1' : '#475569' }}>PIN Recovery</Text>
+                  </View>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: isDark ? '#1E293B' : '#F8FAFC', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10 }}>
+                    <Feather name="upload-cloud" size={12} color={primaryColor} style={{ marginRight: 5 }} />
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: isDark ? '#CBD5E1' : '#475569' }}>Backup Unlock</Text>
+                  </View>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: isDark ? '#1E293B' : '#F8FAFC', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10 }}>
+                    <Feather name="lock" size={12} color={primaryColor} style={{ marginRight: 5 }} />
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: isDark ? '#CBD5E1' : '#475569' }}>OTP Guard</Text>
+                  </View>
+                </View>
+              </View>
+
+              {/* Action Buttons Stack */}
+              <View style={{ width: '100%', gap: 12 }}>
+                
+                {/* 1. Send Test Recovery Email Button */}
+                <TouchableOpacity 
+                  style={[styles.primaryBtn, { backgroundColor: primaryColor, height: 56, borderRadius: 16, shadowColor: primaryColor, shadowOpacity: 0.25 }]} 
+                  onPress={handleQuickTestMail} 
+                  disabled={isTestingMail}
+                >
+                  {isTestingMail ? <ActivityIndicator color="#FFF" /> : (
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <Feather name="send" size={18} color="#FFF" style={{ marginRight: 10 }} />
+                      <Text style={{ color: '#FFF', fontSize: 15, fontWeight: '800' }}>Send Test Recovery Mail</Text>
+                    </View>
+                  )}
+                </TouchableOpacity>
+
+                {/* 2. Update Recovery Email Button */}
+                <TouchableOpacity 
+                  style={[styles.primaryBtn, { backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderColor: isDark ? '#1E293B' : '#E2E8F0', borderWidth: 1, elevation: 0, shadowOpacity: 0, height: 56, borderRadius: 16 }]} 
+                  onPress={() => handleSecurePreCheck('CHANGE_EMAIL')} 
+                  disabled={isMainActionLoading}
+                >
+                  {isMainActionLoading ? <ActivityIndicator color={primaryColor} /> : (
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <Feather name="edit-3" size={18} color={isDark ? '#F8FAFC' : '#0F172A'} style={{ marginRight: 10 }} />
+                      <Text style={{ color: isDark ? '#F8FAFC' : '#0F172A', fontSize: 15, fontWeight: '800' }}>Update Recovery Email</Text>
+                    </View>
+                  )}
+                </TouchableOpacity>
+                
+                {/* 3. Remove Security Button */}
+                <TouchableOpacity 
+                  style={[styles.primaryBtn, { backgroundColor: isDark ? '#450A0A80' : '#FEF2F2', borderColor: isDark ? '#7F1D1D60' : '#FECACA', borderWidth: 1, elevation: 0, shadowOpacity: 0, height: 56, borderRadius: 16 }]} 
+                  onPress={() => handleSecurePreCheck('REMOVE_EMAIL')} 
+                  disabled={isRemoveActionLoading}
+                >
+                  {isRemoveActionLoading ? <ActivityIndicator color="#EF4444" /> : (
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <Feather name="trash-2" size={18} color="#EF4444" style={{ marginRight: 10 }} />
+                      <Text style={{ color: '#EF4444', fontSize: 15, fontWeight: '800' }}>Unlink Recovery Email</Text>
+                    </View>
+                  )}
+                </TouchableOpacity>
+
+              </View>
             </View>
-          )}
+          )}   
 
           {viewState === 'ADD' && (
             <View style={styles.centerBlock}>
@@ -449,7 +590,6 @@ export default function EmailSetupScreen({ navigation }) {
               <Text style={[styles.subtitle, { color: themeColors.textLight }]}>Adding an email ensures you can recover your vault if you forget your Master PIN.</Text>
               <TextInput style={[styles.inputBox, { backgroundColor: isDark ? themeColors.inputBg : '#FFF', color: isDark ? '#FFF' : '#111827', borderColor: isDark ? themeColors.separator : '#E5E7EB' }]} placeholder="Enter new email address" placeholderTextColor={themeColors.textLight} keyboardType="email-address" autoCapitalize="none" value={newEmail} onChangeText={setNewEmail} />
               
-              {/* 🔥 FIXED SHADOW BLEED LOGIC HERE */}
               <TouchableOpacity 
                 style={[
                   styles.primaryBtn, 
@@ -472,7 +612,6 @@ export default function EmailSetupScreen({ navigation }) {
               
               <OTPInputBox value={otp} setValue={setOtp} inputRef={otpInputRef} isDark={isDark} themeColors={themeColors} />
               
-              {/* 🔥 FIXED SHADOW BLEED LOGIC HERE */}
               <TouchableOpacity 
                 style={[
                   styles.primaryBtn, 
@@ -497,8 +636,8 @@ export default function EmailSetupScreen({ navigation }) {
       {/* --- MODALS --- */}
       <Modal visible={showSecureSessionWarning} animationType="fade" transparent={true}>
         <View style={styles.modalOverlayCenter}>
-          <View style={[styles.modalContent, { backgroundColor: themeColors.card }]}>
-            <View style={{width: 64, height: 64, borderRadius: 32, backgroundColor: themeColors.iconBg.appearance, justifyContent: 'center', alignItems: 'center', marginBottom: 16}}><Feather name="alert-triangle" size={32} color={themeColors.iconColor.appearance} /></View>
+          <View style={[styles.modalContent, { backgroundColor: isDark ? '#0F172A' : '#FFFFFF' }]}>
+            <View style={{width: 64, height: 64, borderRadius: 32, backgroundColor: primaryColor + '15', justifyContent: 'center', alignItems: 'center', marginBottom: 16}}><Feather name="alert-triangle" size={32} color={primaryColor} /></View>
             <Text style={[styles.modalTitle, { color: themeColors.textDark }]}>Secure Session Required</Text>
             <Text style={[styles.modalSub, {textAlign: 'center'}]}>This action requires uninterrupted access. Auto-lock may interrupt the process.</Text>
             <View style={{flexDirection: 'row', backgroundColor: themeColors.inputBg, padding: 12, borderRadius: 12, marginBottom: 24, width: '100%', alignItems: 'flex-start'}}><Feather name="info" size={14} color={themeColors.textLight} /><Text style={{fontSize: 12, color: themeColors.textLight, marginLeft: 8, flex: 1, lineHeight: 18}}>Lock will be restored automatically after the process completes.</Text></View>
@@ -519,7 +658,6 @@ export default function EmailSetupScreen({ navigation }) {
             <View style={styles.resetBtnRow}>
               <TouchableOpacity style={[styles.resetBtnCancelHalf, { backgroundColor: themeColors.inputBg }]} onPress={async () => { setChangeEmailModalVisible(false); await restoreLockStateSafe(); }}><Text style={{ color: themeColors.textLight, fontSize: 15, fontWeight: '700' }}>Cancel</Text></TouchableOpacity>
               
-              {/* 🔥 FIXED SHADOW BLEED LOGIC HERE */}
               <TouchableOpacity 
                 style={[
                   styles.resetBtnActionHalf, 
@@ -547,7 +685,6 @@ export default function EmailSetupScreen({ navigation }) {
             <View style={styles.resetBtnRow}>
               <TouchableOpacity style={[styles.resetBtnCancelHalf, { backgroundColor: themeColors.inputBg }]} onPress={async () => { setRemoveEmailModalVisible(false); await restoreLockStateSafe(); }}><Text style={{ color: themeColors.textLight, fontSize: 15, fontWeight: '700' }}>Cancel</Text></TouchableOpacity>
               
-              {/* 🔥 FIXED SHADOW BLEED LOGIC HERE */}
               <TouchableOpacity 
                 style={[
                   styles.resetBtnActionHalf, 
@@ -612,15 +749,6 @@ const styles = StyleSheet.create({
   headerTitle: { flex: 1, fontSize: 18, fontWeight: '700', textAlign: 'center' }, 
   scrollContent: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 24 }, centerBlock: { width: '100%', alignItems: 'center', paddingBottom: 40 },
   
-  premiumManageCard: { width: '100%', borderRadius: 28, padding: 24, borderWidth: 1.5, elevation: 8, shadowColor: '#000', shadowOffset: {width: 0, height: 10}, shadowOpacity: 0.1, shadowRadius: 15 },
-  iconShieldSmall: { width: 40, height: 40, borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
-  premiumVerifiedBadge: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#ECFDF5', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10 },
-  premiumVerifiedText: { fontSize: 12, fontWeight: '800', color: '#10B981' },
-  premiumEmailText: { fontSize: 22, fontWeight: '800', marginBottom: 32, letterSpacing: -0.5 },
-  actionRowGrid: { flexDirection: 'row', gap: 12, width: '100%' },
-  premiumActionBtn: { flex: 1, height: 50, borderRadius: 16, flexDirection: 'row', justifyContent: 'center', alignItems: 'center' },
-  premiumActionText: { fontSize: 15, fontWeight: '700' },
-  
   iconShieldLarge: { width: 72, height: 72, borderRadius: 24, justifyContent: 'center', alignItems: 'center', marginBottom: 24 }, 
   title: { fontSize: 26, fontWeight: '800', marginBottom: 12, textAlign: 'center', letterSpacing: -0.5 }, subtitle: { fontSize: 15, textAlign: 'center', lineHeight: 22, marginBottom: 32, paddingHorizontal: 10 },
   inputBox: { width: '100%', height: 60, borderRadius: 16, fontSize: 16, paddingHorizontal: 20, marginBottom: 24, borderWidth: 1 }, 
@@ -636,8 +764,8 @@ const styles = StyleSheet.create({
   modalContent: { width: '100%', borderRadius: 28, padding: 28, shadowColor: '#000', shadowOffset: { width: 0, height: 12 }, shadowOpacity: 0.15, shadowRadius: 24, elevation: 12, alignItems: 'center', overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
   modalTitle: { fontSize: 22, fontWeight: '800', marginBottom: 10 },
   modalSub: { fontSize: 15, marginBottom: 24, lineHeight: 22, textAlign: 'center', color: '#6B7280' },
-  congratsCard: { width: '85%', borderRadius: 32, padding: 32, alignItems: 'center', elevation: 15 }, congratsIconBox: { width: 80, height: 80, borderRadius: 40, justifyContent: 'center', alignItems: 'center', marginBottom: 20 }, congratsTitle: { fontSize: 28, fontWeight: '800', marginBottom: 10 }, congratsSub: { fontSize: 15, color: '#6B7280', textAlign: 'center', lineHeight: 22, marginBottom: 16 },
-  premiumModal: { width: '100%', borderRadius: 32, padding: 32, alignItems: 'center', elevation: 20, overflow: 'hidden' }, pulseCircle: { width: 100, height: 100, borderRadius: 50, borderWidth: 1.5, justifyContent: 'center', alignItems: 'center', marginBottom: 24 }, iconCircle: { width: 80, height: 80, borderRadius: 40, justifyContent: 'center', alignItems: 'center' }, alertTitle: { fontSize: 26, fontWeight: '900', textAlign: 'center', marginBottom: 12 }, alertMessage: { fontSize: 15, textAlign: 'center', fontWeight: '500', marginBottom: 32, lineHeight: 22 },
+  congratsCard: { width: '85%', borderRadius: 28, padding: 28, alignItems: 'center', elevation: 15 }, congratsIconBox: { width: 80, height: 80, borderRadius: 40, justifyContent: 'center', alignItems: 'center', marginBottom: 20 }, congratsTitle: { fontSize: 28, fontWeight: '800', marginBottom: 10 }, congratsSub: { fontSize: 15, color: '#6B7280', textAlign: 'center', lineHeight: 22, marginBottom: 16 },
+  premiumModal: { width: '100%', borderRadius: 28, padding: 28, alignItems: 'center', elevation: 20, overflow: 'hidden' }, pulseCircle: { width: 100, height: 100, borderRadius: 50, borderWidth: 1.5, justifyContent: 'center', alignItems: 'center', marginBottom: 24 }, iconCircle: { width: 80, height: 80, borderRadius: 40, justifyContent: 'center', alignItems: 'center' }, alertTitle: { fontSize: 26, fontWeight: '900', textAlign: 'center', marginBottom: 12 }, alertMessage: { fontSize: 15, textAlign: 'center', fontWeight: '500', marginBottom: 32, lineHeight: 22 },
 
   premiumResetModalCompact: { width: '100%', borderRadius: 28, padding: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 20 }, shadowOpacity: 0.15, shadowRadius: 30, elevation: 15 },
   resetHeaderRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 24 },
@@ -648,9 +776,8 @@ const styles = StyleSheet.create({
   resetBtnActionHalf: { flex: 1, height: 56, borderRadius: 16, justifyContent: 'center', alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.15, shadowRadius: 8, elevation: 5 },
   resetBtnCancelHalf: { flex: 1, height: 56, borderRadius: 16, justifyContent: 'center', alignItems: 'center' },
 
-  // 💡 PREMIUM INFO POPUP STYLES
   premiumSuccessOverlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: 'rgba(0,0,0,0.5)' },
-  infoCard: { width: '100%', maxWidth: 340, padding: 28, borderRadius: 36, alignItems: 'center', shadowColor: '#000', shadowOffset: {width: 0, height: 20}, shadowOpacity: 0.25, shadowRadius: 30, elevation: 20, borderWidth: 1 },
+  infoCard: { width: '100%', maxWidth: 340, padding: 24, borderRadius: 28, alignItems: 'center', shadowColor: '#000', shadowOffset: {width: 0, height: 20}, shadowOpacity: 0.25, shadowRadius: 30, elevation: 20, borderWidth: 1 },
   infoIconBox: { width: 64, height: 64, borderRadius: 24, justifyContent: 'center', alignItems: 'center', marginBottom: 20 },
   infoTitle: { fontSize: 22, fontWeight: '900', marginBottom: 6, letterSpacing: -0.5, textAlign: 'center' },
   infoSub: { fontSize: 14, textAlign: 'center', fontWeight: '500', marginBottom: 24 },

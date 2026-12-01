@@ -9,6 +9,7 @@ import { Feather } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store'; // 🛡️ Added SecureStore
 
 import { ThemeContext } from '../ThemeContext';
 import NumericPasskeyModal from '../components/NumericPasskeyModal';
@@ -17,25 +18,23 @@ export default function PasskeyManagementScreen({ navigation }) {
   const { isDark, themeColors } = useContext(ThemeContext);
   const primaryColor = themeColors?.primary || '#6C5CE7';
 
-  // Core Passkey States
   const [customPin, setCustomPin] = useState('');
   const [autoFallback, setAutoFallback] = useState(true);
   const [mailAlerts, setMailAlerts] = useState(true);
-  const [reauthTimeout, setReauthTimeout] = useState('60 sec'); // Default 60 sec
+  const [reauthTimeout, setReauthTimeout] = useState('60 sec'); 
   
-  // UI States
   const [showCustomPinModal, setShowCustomPinModal] = useState(false);
   const [showTimeoutModal, setShowTimeoutModal] = useState(false);
   
   const timeoutOptions = ['Always ask', '30 sec', '60 sec', '5 min'];
 
-  // 🔥 Architecture Rule: Passkey is ONLY active if Numeric is set.
   const isPasskeyFullyActive = customPin.length >= 4; 
 
   useEffect(() => {
     const loadSettings = async () => {
       try {
-        const pin = await AsyncStorage.getItem('CUSTOM_PASSKEY_PIN');
+        // 🛡️ Fetched from SecureStore instead of AsyncStorage
+        const pin = await SecureStore.getItemAsync('CUSTOM_PASSKEY_PIN');
         if(pin) setCustomPin(pin);
         
         const timer = await AsyncStorage.getItem('PASSKEY_REAUTH_TIMER');
@@ -74,8 +73,6 @@ export default function PasskeyManagementScreen({ navigation }) {
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: isDark ? themeColors.background[0] : '#F8FAFC' }]}>
-      
-      {/* App Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
           <Feather name="arrow-left" size={24} color={isDark ? '#F8FAFC' : '#0F172A'} />
@@ -87,8 +84,6 @@ export default function PasskeyManagementScreen({ navigation }) {
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        
-        {/* 🔥 Dynamic Security Health Card */}
         <LinearGradient colors={isDark ? ['#1E293B', '#0F172A'] : ['#FFFFFF', '#F1F5F9']} style={[styles.healthCard, { borderColor: isPasskeyFullyActive ? 'rgba(16, 185, 129, 0.3)' : 'rgba(245, 158, 11, 0.3)' }]}>
           <View style={styles.healthHeader}>
             <View style={[styles.healthIconBox, { backgroundColor: isPasskeyFullyActive ? '#10B98120' : '#F59E0B20' }]}>
@@ -108,7 +103,6 @@ export default function PasskeyManagementScreen({ navigation }) {
           </Text>
         </LinearGradient>
 
-        {/* CORE SECURITY CONTROLS */}
         <Text style={[styles.sectionTitle, { color: themeColors.textLight }]}>AUTHORIZATION SETTINGS</Text>
         <View style={[styles.card, { backgroundColor: isDark ? themeColors.card : '#FFFFFF' }]}>
           
@@ -154,7 +148,6 @@ export default function PasskeyManagementScreen({ navigation }) {
           </View>
         </View>
 
-        {/* LOGS & ALERTS */}
         <Text style={[styles.sectionTitle, { color: themeColors.textLight }]}>MONITORING & ALERTS</Text>
         <View style={[styles.card, { backgroundColor: isDark ? themeColors.card : '#FFFFFF' }]}>
           
@@ -189,7 +182,6 @@ export default function PasskeyManagementScreen({ navigation }) {
 
       </ScrollView>
 
-      {/* COMPONENT INTEGRATION */}
       {showCustomPinModal && (
         <NumericPasskeyModal 
           visible={showCustomPinModal} 
@@ -198,11 +190,9 @@ export default function PasskeyManagementScreen({ navigation }) {
           themeColors={themeColors}
           primaryColor={primaryColor}
           onSaveSuccess={async (newPin) => {
-            // 1. Update Local Screen State
             setCustomPin(newPin);
             setShowCustomPinModal(false);
 
-            // 🔥 2. SENIOR DEV FIX: Global Settings update karo taaki VaultScreen ka popup bhag jaye! 🔥
             try {
               const settingsStr = await AsyncStorage.getItem('settings');
               let existingSettings = {};
@@ -210,22 +200,14 @@ export default function PasskeyManagementScreen({ navigation }) {
               
               const updatedSettings = {
                 ...existingSettings,
-                passkeyEnabled: true  // Isko true karte hi VaultScreen shant ho jayega
+                passkeyEnabled: true
               };
-              
               await AsyncStorage.setItem('settings', JSON.stringify(updatedSettings));
-              
-              // Optional: Navigation wapas Vault me bhej do (Agar auto-back karna hai toh)
-              // navigation.goBack(); 
-              
-            } catch (error) {
-              console.log("Error updating global settings for Passkey: ", error);
-            }
+            } catch (error) { console.log(error); }
           }}
         />
       )}
 
-      {/* TIMEOUT SELECTION MODAL */}
       <Modal visible={showTimeoutModal} transparent animationType="fade">
         <View style={styles.overlayCenter}>
           <View style={[styles.timeoutCard, { backgroundColor: isDark ? themeColors.card : '#FFFFFF' }]}>

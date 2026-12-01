@@ -2,20 +2,26 @@
 import React, { useState, useCallback, useEffect, useRef, useMemo, useContext } from 'react';
 import { 
   View, Text, StyleSheet, TextInput, TouchableOpacity, 
-  Pressable, Animated, SectionList, 
-  LayoutAnimation, UIManager, Platform, Keyboard, Modal, Share 
+  Pressable, Animated, SectionList, ScrollView,
+  LayoutAnimation, UIManager, Platform, Keyboard, Modal, Share,
+  DeviceEventEmitter 
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import { getDB } from '../utils/database';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ScrollView, Swipeable } from 'react-native-gesture-handler'; 
+import { Swipeable, TouchableOpacity as GHTouchableOpacity } from 'react-native-gesture-handler'; 
 import * as Clipboard from 'expo-clipboard';
 import * as LocalAuthentication from 'expo-local-authentication'; 
 import { BlurView } from 'expo-blur'; 
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import DraggableFlatList, { ScaleDecorator } from 'react-native-draggable-flatlist';
 
 import { ThemeContext } from '../ThemeContext'; 
 import { getVaultData, saveVaultData, logActivity, getSessionMode, getCustomTypes } from '../utils/storage'; 
+
+const AnimatedSectionList = Animated.createAnimatedComponent(SectionList);
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -23,7 +29,7 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 
 const maskData = (text) => {
   if (!text) return '••••••••';
-  text = String(text);
+  text = String(text).slice(0, 80);
   if (text.includes('@')) {
     const [name, domain] = text.split('@');
     if (name.length <= 2) return `${name}***@${domain}`;
@@ -88,7 +94,6 @@ const VaultCard = React.memo(({
             pressed && { transform: [{ scale: 0.98 }] } 
           ]}
         >
-          {/* 🔥 BUG FIX: Solid background with color overlay. Stops weird Android shadows bleeding through! */}
           {isSelected && (
             <View style={[StyleSheet.absoluteFill, { backgroundColor: primaryColor, opacity: isDark ? 0.15 : 0.08, borderRadius: 18 }]} pointerEvents="none" />
           )}
@@ -120,14 +125,15 @@ const VaultCard = React.memo(({
   );
 }, (prevProps, nextProps) => {
   return (
-    prevProps.item.id === nextProps.item.id &&
+    prevProps.item === nextProps.item &&
     prevProps.isSelected === nextProps.isSelected &&
     prevProps.isSelectionMode === nextProps.isSelectionMode &&
-    prevProps.isDark === nextProps.isDark
+    prevProps.isDark === nextProps.isDark &&
+    prevProps.primaryColor === nextProps.primaryColor
   );
 });
 
-export default function VaultScreen({ navigation }) {
+export default function VaultScreen({ navigation, setSwipeEnabled }) {
   const insets = useSafeAreaInsets();
   const { themeColors, isDark } = useContext(ThemeContext); 
   const primaryColor = themeColors?.primary || '#12C7B2'; 
@@ -142,6 +148,17 @@ export default function VaultScreen({ navigation }) {
   const [sortType, setSortType] = useState('recent'); 
   
   const [isDecoyMode, setIsDecoyMode] = useState(false); 
+    // 🚀 NAYA CODE: Form save hote hi Vault auto-refresh hoga
+  useEffect(() => {
+    const subscription = DeviceEventEmitter.addListener('REFRESH_VAULT', () => {
+      loadData();
+    });
+    return () => subscription.remove();
+  }, []);
+  
+  const [orderedCategories, setOrderedCategories] = useState([]);
+
+    const draggableCategories = orderedCategories.filter(item => item !== 'All');
 
   const [showSortSheet, setShowSortSheet] = useState(false);
   const [copySheetEntry, setCopySheetEntry] = useState(null); 
@@ -152,6 +169,19 @@ export default function VaultScreen({ navigation }) {
   const swipeableRefs = useRef({});
   const dockAnim = useRef(new Animated.Value(20)).current;
   const dockOpacity = useRef(new Animated.Value(0)).current;
+
+  const HEADER_HEIGHT = 175 + (insets.top || 40); 
+  const headerTranslateY = useRef(new Animated.Value(0)).current;
+  const lastScrollY = useRef(0);
+  const isHeaderHiddenRef = useRef(false);
+
+  // 🚀 FIX: Jab search par click hoga, toh header hamesha upar lock ho jayega aur gayab nahi hoga
+  useEffect(() => {
+    if (isSearchFocused) {
+      isHeaderHiddenRef.current = false;
+      Animated.spring(headerTranslateY, { toValue: 0, useNativeDriver: true }).start();
+    }
+  }, [isSearchFocused]);
 
   const [toastData, setToastData] = useState({ visible: false, message: '', icon: 'info', color: primaryColor });
   const toastTranslateY = useRef(new Animated.Value(100)).current;
@@ -178,28 +208,48 @@ export default function VaultScreen({ navigation }) {
   }, [searchInput]);
 
   useFocusEffect(useCallback(() => {
-    loadData(); return () => { clearSelection(); closeAllSwipes(); };
+    loadData(); return () => { setSelectedIds([]); closeAllSwipes(); };
   }, []));
 
-  const loadData = async () => { 
-    const mode = await getSessionMode();
-    const decoyStatus = mode === 'LIMITED' || global.isDecoyMode;
-    setIsDecoyMode(decoyStatus);
-    
-    const schemas = await getCustomTypes();
-    setCustomSchemas(schemas || []);
-    
-    if (decoyStatus) {
-      setEntries([
-        { id: 'demo1', type: 'Login', title: 'Facebook (Demo)', username: 'demo_user_123', password: 'password123', createdAt: new Date().toISOString() },
-        { id: 'demo2', type: 'Card', title: 'Visa Credit (Demo)', accNumber: '4111 2222 3333 4444', pin: '1234', createdAt: new Date().toISOString() }
-      ]);
-      return;
-    }
+  useEffect(() => {
+    const loadCategoryOrder = async () => {
+      try {
+        const savedOrder = await AsyncStorage.getItem('VAULT_CATEGORY_ORDER');
+        if (savedOrder) setOrderedCategories(JSON.parse(savedOrder));
+      } catch (e) {}
+    };
+    loadCategoryOrder();
+  }, []);
 
-    const data = await getVaultData() || []; 
-    const validData = data.filter(e => e && e.id);
-    setEntries(validData); 
+  const isLoadingVaultRef = useRef(false);
+
+  const loadData = async () => {
+    if (isLoadingVaultRef.current) return;
+    isLoadingVaultRef.current = true;
+    try {
+      const mode = await getSessionMode();
+      const decoyStatus = mode === 'LIMITED' || global.isDecoyMode;
+      setIsDecoyMode(decoyStatus);
+      
+      const schemas = await getCustomTypes();
+      setCustomSchemas(schemas || []);
+      
+      if (decoyStatus) {
+        setEntries([
+          { id: 'demo1', type: 'Login', title: 'Facebook (Demo)', username: 'demo_user_123', password: 'password123', createdAt: new Date().toISOString() },
+          { id: 'demo2', type: 'Card', title: 'Visa Credit (Demo)', accNumber: '4111 2222 3333 4444', pin: '1234', createdAt: new Date().toISOString() }
+        ]);
+        return;
+      }
+
+      const data = await getVaultData(); 
+      if (Array.isArray(data)) {
+        const validData = data.filter(e => e && e.id);
+        setEntries(validData); 
+      }
+    } finally {
+      isLoadingVaultRef.current = false;
+    }
   };
 
   const showCustomAlert = (title, message, actionText, actionStyle, onConfirm) => {
@@ -211,6 +261,21 @@ export default function VaultScreen({ navigation }) {
     const types = entries.map(e => e.type).filter(Boolean);
     return ["All", ...Array.from(new Set(types))];
   }, [entries]);
+
+  useEffect(() => {
+    setOrderedCategories(prev => {
+       let newOrder = prev.filter(c => dynamicCategories.includes(c));
+       const missing = dynamicCategories.filter(c => !newOrder.includes(c));
+       newOrder = [...newOrder, ...missing];
+       return newOrder;
+    });
+  }, [dynamicCategories]);
+
+  const saveCategoryOrder = async (newOrder) => {
+    setOrderedCategories(newOrder);
+    try { await AsyncStorage.setItem('VAULT_CATEGORY_ORDER', JSON.stringify(newOrder)); } 
+    catch (e) {}
+  };
 
   const getSmartTime = (obj) => {
     const t = obj.updatedAt || obj.createdAt || obj.date || obj.timestamp;
@@ -252,13 +317,33 @@ export default function VaultScreen({ navigation }) {
       });
       return { title: key, data: sectionData };
     });
-    sectionArray.sort((a, b) => a.title.localeCompare(b.title)); 
+
+    sectionArray.sort((a, b) => {
+      if (!a.data.length || !b.data.length) return 0;
+      const itemA = a.data[0];
+      const itemB = b.data[0];
+
+      const titleA = (itemA.title || 'Untitled').trim().toLowerCase();
+      const titleB = (itemB.title || 'Untitled').trim().toLowerCase();
+      const timeA = getSmartTime(itemA);
+      const timeB = getSmartTime(itemB);
+
+      if (sortType === 'az') return titleA.localeCompare(titleB);
+      if (sortType === 'za') return titleB.localeCompare(titleA);
+      if (sortType === 'oldest') {
+         if (timeA === timeB) return titleA.localeCompare(titleB);
+         return timeA - timeB;
+      }
+      if (timeA === timeB) return titleA.localeCompare(titleB);
+      return timeB - timeA;
+    });
+
     return sectionArray;
   }, [entries, activeCategory, debouncedSearch, sortType]);
 
   const handleSortChange = (newSort) => {
     Haptics.selectionAsync();
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    // 🚀 FIX: LayoutAnimation hata diya gaya hai taki 10,000 items bhi instantly sort hon, bina screen atke!
     setSortType(newSort);
     setShowSortSheet(false);
   };
@@ -281,32 +366,31 @@ export default function VaultScreen({ navigation }) {
   
   const handleCategorySelect = (category) => {
     Haptics.selectionAsync(); setActiveCategory(category); closeAllSwipes(); clearSelection();
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
   };
   
+  // 🚀 FIX: Removed LayoutAnimation for Instant Zero-Lag Selection
   const toggleSelection = useCallback((id, isLongPress) => {
     if (isLongPress) closeAllSwipes();
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut); // Smooth layout transition
     setSelectedIds(prev => prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]);
   }, []);
   
+  // 🚀 FIX: Removed LayoutAnimation for Instant Clear
   const clearSelection = () => {
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setSelectedIds([]);
   };
   
+  // 🚀 FIX: Removed LayoutAnimation for Instant Select All
   const handleSelectAll = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     const visibleIds = filteredSections.flatMap(section => section.data.map(item => item.id));
     if (selectedIds.length === visibleIds.length) setSelectedIds([]); 
     else setSelectedIds(visibleIds); 
   };
 
+  // 🚀 FIX: Removed LayoutAnimation for Instant Duplicate
   const handleBulkClone = async () => {
     if (isDecoyMode) return showToast("Disabled in Decoy Mode", "shield-off", '#EF4444');
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     const itemsToClone = entries.filter(e => selectedIds.includes(e.id));
     const clonedItems = itemsToClone.map(e => ({
       ...e, id: Math.random().toString(36).substr(2, 9), title: `${e.title || 'Untitled'} (Copy)`, date: new Date().toISOString()
@@ -326,28 +410,49 @@ export default function VaultScreen({ navigation }) {
   };
 
   const executePremiumShare = async (idsToShare) => {
-    const auth = await LocalAuthentication.authenticateAsync({ promptMessage: 'Authenticate to share sensitive vault data', fallbackLabel: 'Use PIN' });
-    if (!auth.success) { showToast('Authentication failed', 'alert-circle', '#EF4444'); return; }
+    try {
+      const auth = await LocalAuthentication.authenticateAsync({ promptMessage: 'Authenticate to share sensitive vault data', fallbackLabel: 'Use PIN' });
+      if (!auth.success) { showToast('Authentication failed', 'alert-circle', '#EF4444'); return; }
+    } catch (error) {
+      showToast('Authentication cancelled', 'alert-circle', '#EF4444');
+      return;
+    }
 
     const itemsToShare = entries.filter(e => idsToShare.includes(e.id));
     let shareText = "🛡️ SAFELOCKER SECURE EXPORT\n=========================\n\n";
     itemsToShare.forEach(e => {
       shareText += `📌 ${(e.title || 'Untitled').toUpperCase()} (${e.type || 'Custom'})\n`;
+      
       Object.keys(e).forEach(k => {
-        if(!['id','type','title','date','createdAt','updatedAt','customFields'].includes(k) && e[k]) {
+        if(!['id','type','title','date','createdAt','updatedAt','customFields', 'attachments'].includes(k) && e[k]) {
           shareText += `• ${k}: ${e[k]}\n`;
         }
       });
+      
       if (e.customFields) {
         e.customFields.forEach(cf => { if(cf.value) shareText += `• ${cf.label}: ${cf.value}\n`; });
       }
+      
+      if (e.attachments && Array.isArray(e.attachments) && e.attachments.length > 0) {
+        shareText += `• attachments: ${e.attachments.length} Image(s) attached securely\n`;
+      }
+      
       shareText += `-------------------------\n`;
     });
+    
     try {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      global.ignoreBackgroundLock = true; 
+           
       await Share.share({ message: shareText, title: "SafeLocker Export" });
+      await logActivity('Vault', 'ENTRY_SHARED', `Shared ${idsToShare.length} vault entry(s) externally.`, 'IMPORTANT');
+      
+      setTimeout(() => { global.ignoreBackgroundLock = false; }, 1000); 
       clearSelection(); closeAllSwipes();
-    } catch (error) { console.log(error); }
+    } catch (error) { 
+      global.ignoreBackgroundLock = false; 
+      console.log(error); 
+    }
   };
 
   const promptDelete = (idsToDelete) => {
@@ -356,14 +461,22 @@ export default function VaultScreen({ navigation }) {
     showCustomAlert("Permanently Delete?", `Are you sure you want to delete ${idsToDelete.length} selected entry(s)? This action cannot be undone.`, "Delete", "destructive", () => { hideCustomAlert(); executeDelete(idsToDelete); });
   };
 
+  // 🚀 FIX: Removed LayoutAnimation for Instant Zero-Lag Delete
   const executeDelete = async (idsToDelete) => {
-    const auth = await LocalAuthentication.authenticateAsync({ promptMessage: 'Authenticate to delete vault data', fallbackLabel: 'Use PIN' });
-    if (!auth.success) { showToast('Authentication failed', 'alert-circle', '#EF4444'); return; }
+    try {
+      const auth = await LocalAuthentication.authenticateAsync({ promptMessage: 'Authenticate to delete vault data', fallbackLabel: 'Use PIN' });
+      if (!auth.success) { showToast('Authentication failed', 'alert-circle', '#EF4444'); return; }
+    } catch (error) {
+      showToast('Authentication cancelled', 'alert-circle', '#EF4444');
+      return;
+    }
 
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Heavy);
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut); 
+
     const newEntries = entries.filter(e => !idsToDelete.includes(e.id));
-    setEntries(newEntries); await saveVaultData(newEntries);
+    setEntries(newEntries); 
+    await saveVaultData(newEntries);
+    
     showToast(`${idsToDelete.length} entries deleted`, 'trash-2', '#EF4444');
     await logActivity('Vault', 'Entries Deleted', `${idsToDelete.length} vault entries deleted.`, 'CRITICAL');
     clearSelection(); closeAllSwipes();
@@ -385,11 +498,17 @@ export default function VaultScreen({ navigation }) {
     if (isDecoyMode) return showToast("Disabled in Decoy Mode", "shield-off", '#EF4444');
     if (!text) return;
     if (isSensitive) {
-      const auth = await LocalAuthentication.authenticateAsync({ promptMessage: 'Authenticate to copy sensitive data', fallbackLabel: 'Use PIN' });
-      if (!auth.success) { showToast('Authentication failed', 'alert-circle', '#EF4444'); return; }
+      try {
+        const auth = await LocalAuthentication.authenticateAsync({ promptMessage: 'Authenticate to copy sensitive data', fallbackLabel: 'Use PIN' });
+        if (!auth.success) { showToast('Authentication failed', 'alert-circle', '#EF4444'); return; }
+      } catch (error) {
+        showToast('Authentication cancelled', 'alert-circle', '#EF4444');
+        return;
+      }
     }
     await Clipboard.setStringAsync(String(text));
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    await logActivity('Vault', 'FIELD_COPIED', `Copied ${label} from "${copySheetEntry?.title || 'Entry'}".`, 'WORKFLOW');
     setCopySheetEntry(null); 
     showToast(`${label} copied`, 'check-circle', primaryColor);
   };
@@ -406,7 +525,7 @@ export default function VaultScreen({ navigation }) {
 
     const cSchema = customSchemas.find(t => t.name === copySheetEntry.type);
     
-    const ignoredKeys = ['id', 'type', 'title', 'date', 'createdAt', 'updatedAt', 'customFields'];
+    const ignoredKeys = ['id', 'type', 'title', 'date', 'createdAt', 'updatedAt', 'customFields', 'attachments'];
     Object.keys(copySheetEntry).forEach(key => {
       if (!ignoredKeys.includes(key) && copySheetEntry[key] !== '') {
         let label = key;
@@ -428,7 +547,7 @@ export default function VaultScreen({ navigation }) {
 
     if (copySheetEntry.customFields) {
       copySheetEntry.customFields.forEach(cf => {
-        if(cf.value && cf.value.trim() !== '') {
+        if(cf.value && String(cf.value).trim() !== '') {
           let isSecure = cf.label.toLowerCase().includes('password') || cf.label.toLowerCase().includes('pin');
           schemaFields.push({ label: cf.label, value: cf.value, isSecure });
         }
@@ -464,7 +583,14 @@ export default function VaultScreen({ navigation }) {
         </Animated.View>
       )}
 
-      <View style={{ paddingTop: insets.top }}>
+      <Animated.View style={{ 
+        paddingTop: insets.top, 
+        transform: [{ translateY: headerTranslateY }], 
+        position: 'absolute', 
+        top: 0, left: 0, right: 0, 
+        zIndex: 10, 
+        backgroundColor: isDark ? '#0F172A' : '#F8F9FB' 
+      }}>
         <View style={styles.headerShell}>
           {selectedIds.length > 0 ? (
             <View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}>
@@ -490,32 +616,116 @@ export default function VaultScreen({ navigation }) {
           <View style={[styles.searchBox, { backgroundColor: isDark ? '#1E293B' : '#FFFFFF', borderColor: isDark ? '#334155' : 'transparent' }, isSearchFocused && { borderColor: primaryColor, shadowColor: primaryColor }]}>
             <Feather name="search" size={16} color={isSearchFocused ? primaryColor : '#94A3B8'} style={{ marginRight: 8 }} />
             <TextInput style={[styles.searchInput, { color: isDark ? '#F8FAFC' : '#0F172A' }]} placeholder="Search secure entries..." placeholderTextColor="#94A3B8" value={searchInput} onChangeText={handleSearchChange} onFocus={() => { setIsSearchFocused(true); closeAllSwipes(); }} onBlur={() => setIsSearchFocused(false)} autoCorrect={false} />
+            
+            {searchInput.length > 0 && (
+              <TouchableOpacity onPress={() => handleSearchChange('')} style={{ padding: 4, marginLeft: 8 }}>
+                <Feather name="x-circle" size={18} color="#94A3B8" />
+              </TouchableOpacity>
+            )}
+
           </View>
         </View>
 
-        <View style={styles.chipScrollContainer}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipContent}>
-            {dynamicCategories.map((item) => {
-              const isActive = activeCategory === item;
-              const count = item === 'All' ? entries.length : entries.filter(e => e.type === item).length;
-              return (
-                <Pressable key={item} onPress={() => handleCategorySelect(item)} style={[styles.chip, { borderColor: isDark ? '#334155' : 'transparent', backgroundColor: isDark ? '#1E293B' : '#FFFFFF' }, isActive && { backgroundColor: primaryColor, borderColor: primaryColor }]}>
-                  <Text style={[styles.chipText, { color: isDark ? '#94A3B8' : '#64748B' }, isActive && { color: '#FFFFFF' }]}>{item}</Text>
-                  {isActive && count > 0 && <View style={styles.badge}><Text style={styles.badgeText}>{count}</Text></View>}
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-      </View>
+        <View 
+          style={[styles.chipScrollContainer, { zIndex: 99, flexDirection: 'row', alignItems: 'center', overflow: 'hidden', width: '100%' }]} 
+          pointerEvents={selectedIds.length > 0 ? 'none' : 'auto'}
+          onTouchStart={() => { if (setSwipeEnabled) setSwipeEnabled(false); }}
+          onTouchEnd={() => { if (setSwipeEnabled) setSwipeEnabled(true); }}
+          onTouchCancel={() => { if (setSwipeEnabled) setSwipeEnabled(true); }}
+        >
+          {/* 🚀 'All' button hamesha apni jagah lock rahega */}
+          <TouchableOpacity
+            onPress={() => handleCategorySelect('All')}
+            activeOpacity={0.8}
+            style={[
+              styles.chip,
+              { borderColor: isDark ? '#334155' : 'transparent', backgroundColor: isDark ? '#1E293B' : '#FFFFFF', marginLeft: 20, marginRight: 4 },
+              activeCategory === 'All' && { backgroundColor: primaryColor, borderColor: primaryColor }
+            ]}
+          >
+            <Text style={[styles.chipText, { color: isDark ? '#94A3B8' : '#64748B' }, activeCategory === 'All' && { color: '#FFFFFF' }]}>All</Text>
+            {activeCategory === 'All' && entries.length > 0 && (
+              <View style={styles.badge}><Text style={styles.badgeText}>{entries.length}</Text></View>
+            )}
+          </TouchableOpacity>
 
-      <SectionList 
-        sections={filteredSections} 
-        keyExtractor={(item) => item.id} 
-        contentContainerStyle={styles.listContainer} 
+          {/* 🚀 BOUNDARY LOCK: flex: 1 aur overflow: 'hidden' kisi bhi pill (Login/Bank/Mail) ko ScanScreen me jane nahi dega! */}
+          <View style={{ flex: 1, overflow: 'hidden' }}>
+            <DraggableFlatList
+              horizontal
+              data={draggableCategories}
+              onDragBegin={() => { if (setSwipeEnabled) setSwipeEnabled(false); }}
+              onDragEnd={({ data }) => {
+                if (setSwipeEnabled) setSwipeEnabled(true);
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                saveCategoryOrder(['All', ...data]); 
+              }}
+              keyExtractor={(item) => item}
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={[styles.chipContent, { paddingLeft: 4, paddingRight: 20 }]}
+              renderItem={({ item, drag, isActive }) => {
+                const isActiveTab = activeCategory === item;
+                const count = entries.filter(e => e.type === item).length;
+                return (
+                  <GHTouchableOpacity
+                    onLongPress={(e) => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+                      drag(e);
+                    }}
+                    onPress={() => {
+                      if (!isActive) handleCategorySelect(item);
+                    }}
+                    delayLongPress={200}
+                    activeOpacity={0.8}
+                    style={[
+                      styles.chip,
+                      { borderColor: isDark ? '#334155' : 'transparent', backgroundColor: isDark ? '#1E293B' : '#FFFFFF' },
+                      isActiveTab && { backgroundColor: primaryColor, borderColor: primaryColor },
+                      isActive && { backgroundColor: isDark ? '#334155' : '#E2E8F0', borderColor: primaryColor, borderWidth: 1.5 }
+                    ]}
+                  >
+                    <Text style={[styles.chipText, { color: isDark ? '#94A3B8' : '#64748B' }, isActiveTab && { color: '#FFFFFF' }]}>{item}</Text>
+                    {isActiveTab && count > 0 && <View style={styles.badge}><Text style={styles.badgeText}>{count}</Text></View>}
+                  </GHTouchableOpacity>
+                );
+              }}
+            />
+          </View>
+        </View>
+      </Animated.View>
+
+        <AnimatedSectionList
+          sections={filteredSections}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={[styles.listContainer, { paddingTop: HEADER_HEIGHT + 10 }]}
+          scrollEventThrottle={16}
+          onScroll={(e) => {
+            const currentY = e.nativeEvent.contentOffset.y;
+            const diff = currentY - lastScrollY.current;
+            
+            if (!isSearchFocused) {
+              if (currentY <= 30 && isHeaderHiddenRef.current) {
+                isHeaderHiddenRef.current = false;
+                Animated.timing(headerTranslateY, { toValue: 0, duration: 180, useNativeDriver: true }).start();
+              } else if (currentY > HEADER_HEIGHT && diff > 10 && !isHeaderHiddenRef.current) {
+                isHeaderHiddenRef.current = true;
+                Animated.timing(headerTranslateY, { toValue: -HEADER_HEIGHT, duration: 220, useNativeDriver: true }).start();
+              } else if (diff < -12 && isHeaderHiddenRef.current) {
+                isHeaderHiddenRef.current = false;
+                Animated.timing(headerTranslateY, { toValue: 0, duration: 220, useNativeDriver: true }).start();
+              }
+            }
+            lastScrollY.current = currentY;
+          }}
         showsVerticalScrollIndicator={false} 
         stickySectionHeadersEnabled={false}
-        initialNumToRender={12}
+        
+        initialNumToRender={10}
+        windowSize={5}
+        maxToRenderPerBatch={8}
+        updateCellsBatchingPeriod={50}
+        removeClippedSubviews={false}
+
         onScrollBeginDrag={() => { closeAllSwipes(); Keyboard.dismiss(); }} 
         renderSectionHeader={({ section: { title } }) => <Text style={styles.sectionLabel}>{title}</Text>}
         renderItem={({ item }) => (
@@ -548,7 +758,6 @@ export default function VaultScreen({ navigation }) {
         )}
       />
 
-      {/* MULTI-SELECT DOCK */}
       <Animated.View style={[styles.contextDock, { backgroundColor: isDark ? 'rgba(30,41,59,0.85)' : 'rgba(255,255,255,0.9)', borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)' , opacity: dockOpacity, transform: [{ translateY: dockAnim }] }]} pointerEvents={selectedIds.length > 0 ? 'auto' : 'none'}>
         <BlurView intensity={isDark ? 40 : 60} tint={isDark ? "dark" : "light"} style={StyleSheet.absoluteFill} />
         <TouchableOpacity style={styles.dockAction} onPress={handleSelectAll}><Feather name="check-square" size={18} color={isDark ? '#F8FAFC' : '#0F172A'} /></TouchableOpacity>
@@ -567,7 +776,6 @@ export default function VaultScreen({ navigation }) {
         </Pressable>
       )}
 
-      {/* QUICK ADD MODAL */}
       <Modal visible={showQuickAdd} transparent animationType="fade" onRequestClose={() => setShowQuickAdd(false)}>
         <View style={StyleSheet.absoluteFill}>
           <BlurView intensity={30} tint={isDark ? "dark" : "light"} style={StyleSheet.absoluteFill} />
@@ -599,7 +807,6 @@ export default function VaultScreen({ navigation }) {
         </View>
       </Modal>
 
-      {/* SMART COPY MODAL */}
       <Modal visible={!!copySheetEntry} transparent animationType="fade" onRequestClose={() => setCopySheetEntry(null)}>
         <View style={StyleSheet.absoluteFill}>
           <BlurView intensity={30} tint={isDark ? "dark" : "light"} style={StyleSheet.absoluteFill} />
@@ -620,7 +827,6 @@ export default function VaultScreen({ navigation }) {
         </View>
       </Modal>
 
-      {/* SORT OPTIONS MODAL */}
       <Modal visible={showSortSheet} transparent animationType="fade" onRequestClose={() => setShowSortSheet(false)}>
         <View style={StyleSheet.absoluteFill}>
           <BlurView intensity={30} tint={isDark ? "dark" : "light"} style={StyleSheet.absoluteFill} />
@@ -656,7 +862,6 @@ export default function VaultScreen({ navigation }) {
         </View>
       </Modal>
 
-      {/* CUSTOM ALERT BOX */}
       <Modal visible={alertConfig.visible} transparent animationType="fade" onRequestClose={hideCustomAlert}>
         <View style={StyleSheet.absoluteFill}>
           <BlurView intensity={40} tint={isDark ? "dark" : "light"} style={styles.alertOverlayBg}>
@@ -678,13 +883,12 @@ export default function VaultScreen({ navigation }) {
           </BlurView>
         </View>
       </Modal>
-
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
+  root: { flex: 1, overflow: 'hidden' },
   headerShell: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', height: 44, marginTop: 8, marginBottom: 10, paddingHorizontal: 20 },
   headerTitle: { fontSize: 24, fontWeight: '800', letterSpacing: -0.4 },
   selectionTitle: { fontSize: 16, fontWeight: '600' },
@@ -693,8 +897,8 @@ const styles = StyleSheet.create({
   searchContainer: { paddingHorizontal: 20, marginBottom: 12 },
   searchBox: { flexDirection: 'row', alignItems: 'center', height: 44, borderRadius: 14, borderWidth: 1, paddingHorizontal: 14, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.02, shadowRadius: 8, elevation: 1 }, 
   searchInput: { flex: 1, fontSize: 14, fontWeight: '500', height: '100%' },
-  chipScrollContainer: { height: 34, marginBottom: 6 },
-  chipContent: { paddingHorizontal: 20, gap: 8, paddingRight: 30, flexGrow: 1 },
+  chipScrollContainer: { height: 40, marginBottom: 6 },
+  chipContent: { paddingHorizontal: 20, gap: 8, paddingRight: 30, flexGrow: 1, paddingVertical: 4 },
   chip: { height: 34, minWidth: 64, borderRadius: 17, paddingHorizontal: 14, justifyContent: 'center', alignItems: 'center', flexDirection: 'row', gap: 6, borderWidth: 1, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.02, shadowRadius: 3, elevation: 0.5 }, 
   chipText: { fontSize: 13, fontWeight: '600' },
   badge: { minWidth: 18, height: 18, borderRadius: 9, backgroundColor: 'rgba(255,255,255,0.25)', justifyContent: 'center', alignItems: 'center', paddingHorizontal: 4 },
@@ -702,7 +906,6 @@ const styles = StyleSheet.create({
   listContainer: { paddingHorizontal: 20, paddingBottom: 130 },
   sectionLabel: { marginTop: 14, marginBottom: 8, paddingLeft: 2, fontSize: 11, fontWeight: '700', letterSpacing: 1.5, color: '#94A3B8' },
   
-  // 🔥 CHOTE, SLEEK AUR COMPACT CARDS
   card: { flexDirection: 'row', alignItems: 'center', height: 70, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8, borderWidth: 1, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.03, shadowRadius: 10, elevation: 1.5, overflow: 'hidden' }, 
   selectionDot: { width: 18, height: 18, borderRadius: 9, borderWidth: 2, marginRight: 12, justifyContent: 'center', alignItems: 'center' },
   cardIconBox: { width: 38, height: 38, borderRadius: 12, justifyContent: 'center', alignItems: 'center', marginRight: 12 }, 
@@ -715,10 +918,10 @@ const styles = StyleSheet.create({
   swipeActionsContainer: { flexDirection: 'row', width: 130, height: 70, alignItems: 'center', justifyContent: 'flex-end', paddingRight: 4, gap: 6 },
   swipeAction: { width: 38, height: 38, borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
   
-  contextDock: { position: 'absolute', bottom: 90, left: 30, right: 30, height: 56, borderRadius: 28, borderWidth: 1, flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.12, shadowRadius: 24, elevation: 12, overflow: 'hidden' }, 
+  contextDock: { position: 'absolute', bottom: 115, left: 30, right: 30, height: 56, borderRadius: 28, borderWidth: 1, flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.12, shadowRadius: 24, elevation: 12, overflow: 'hidden' }, 
   dockAction: { width: 44, height: 44, borderRadius: 22, justifyContent: 'center', alignItems: 'center' },
   
-  fabContainer: { position: 'absolute', bottom: 90, right: 24, zIndex: 100 },
+  fabContainer: { position: 'absolute', bottom: 115, right: 24, zIndex: 100 },
   fab: { width: 56, height: 56, borderRadius: 28, justifyContent: 'center', alignItems: 'center', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.25, shadowRadius: 20, elevation: 8 },
   emptyState: { alignItems: 'center', justifyContent: 'center', marginTop: 80 },
   
@@ -728,7 +931,6 @@ const styles = StyleSheet.create({
   sheetTitle: { fontSize: 18, fontWeight: '800' },
   sheetSubTitle: { fontSize: 12, fontWeight: '500', marginBottom: 16, marginTop: 4 },
   
-  // 🔥 COMPACT SMART COPY STYLES
   copyList: { gap: 8 },
   copyRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 14, borderRadius: 16, borderWidth: 1 },
   copyLabel: { fontSize: 10, fontWeight: '700', marginBottom: 2, letterSpacing: 0.4, textTransform: 'uppercase' },

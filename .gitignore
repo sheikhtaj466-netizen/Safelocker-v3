@@ -42,3 +42,5 @@ app-example
 /android
 node_modules/
 .expo/
+.env
+safelocker-backend/

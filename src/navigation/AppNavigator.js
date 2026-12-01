@@ -1,6 +1,8 @@
 // File: src/navigation/AppNavigator.js
-import React from 'react';
+import React, { useContext } from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+
+import { ThemeContext } from '../ThemeContext';
 
 import LockScreen from '../screens/LockScreen';
 import MainDashboard from '../screens/MainDashboard'; 
@@ -21,18 +23,21 @@ import PreferredActionsScreen from '../screens/PreferredActionsScreen';
 
 const Stack = createNativeStackNavigator();
 
-// 🚀 ULTRA-SMOOTH, LAG-FREE CONFIGURATION
-// Humne yahan se custom timings aur heavy presentation modes nikal diye hain
-const screenConfig = {
-  headerShown: false,
-  gestureEnabled: true, // Swiping back enabled
-  animation: 'default', // Uses pure Native OS smooth animation (Zero lag)
-};
-
 export default function AppNavigator() {
+  const { isDark } = useContext(ThemeContext);
+
+  // 🚀 ULTRA-SMOOTH, LAG-FREE CONFIGURATION
+  const screenConfig = {
+    headerShown: false,
+    gestureEnabled: true, 
+    animation: 'default',
+    // 🔥 FIX: Prevents white flash during screen transitions
+    contentStyle: { backgroundColor: isDark ? '#020617' : '#FFFFFF' } 
+  };
+
   return (
     <Stack.Navigator initialRouteName="Lock" screenOptions={screenConfig}>
-      {/* Auth & Main Screens */}
+      {/* Auth & Main Screens (Smooth fade ensures no jerky movement) */}
       <Stack.Screen name="Lock" component={LockScreen} options={{ animation: 'fade' }} />
       <Stack.Screen name="MainDashboard" component={MainDashboard} options={{ animation: 'fade' }} />
       
@@ -42,8 +47,7 @@ export default function AppNavigator() {
       <Stack.Screen name="ScanScreen" component={ScanScreen} />
       <Stack.Screen name="ToolsScreen" component={ToolsScreen} />
       
-      {/* 🚀 FIXED: Removed heavy modal animations that cause lag on back press */}
-      {/* Ab ye screens natural aur smooth tareeqe se open aur close hongi */}
+      {/* 🚀 Natural aur smooth tareeqe se open/close hone wali screens */}
       <Stack.Screen name="SelectType" component={SelectTypeScreen} />
       <Stack.Screen name="Form" component={FormScreen} />
       <Stack.Screen name="EntryDetail" component={EntryDetailScreen} />

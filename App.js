@@ -1,35 +1,122 @@
+// File: App.js
 import 'react-native-gesture-handler'; 
 import { enableScreens } from 'react-native-screens';
-enableScreens(); // 🔥 MEMORY CRASH FIX: Isko import ke turant baad call karna zaroori hai
+enableScreens(); 
 
 import React, { useEffect, useRef, useState } from 'react';
-import { AppState, View, StyleSheet, ActivityIndicator } from 'react-native';
+import { AppState, View, Text, TextInput, StyleSheet, ActivityIndicator, useColorScheme } from 'react-native';
+import {
+  useFonts,
+  PlusJakartaSans_400Regular,
+  PlusJakartaSans_500Medium,
+  PlusJakartaSans_600SemiBold,
+  PlusJakartaSans_700Bold,
+  PlusJakartaSans_800ExtraBold,
+} from '@expo-google-fonts/plus-jakarta-sans';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
+import * as FileSystem from 'expo-file-system/legacy';
 
 import { ThemeProvider } from './src/ThemeContext';
-import { getSettings } from './src/utils/storage';
+import { getSettings, clearActiveVaultKey, ensureVaultKey } from './src/utils/storage'; 
+import { clearFileStorageCache } from './src/utils/fileStorage';
 import { initDB } from './src/utils/database'; 
 
-import AppNavigator from './src/navigation/AppNavigator';
+import AppNavigator from './src/navigation/AppNavigator'; import AppAlertModal from './src/components/AppAlertModal';
+
+// 🛡️ PRODUCTION LOG HYGIENE: Release APK me adb logcat se koi sensitive log leak nahi hoga
+if (!__DEV__) {
+  console.log = () => {};
+  console.warn = () => {};
+  console.info = () => {};
+}
+
+// 🚀 FIX: Global variable define kiya taki app crash na ho
+global.ignoreBackgroundLock = false;
 
 export const navigationRef = createNavigationContainerRef();
 
+const applyGlobalFont = () => {
+  if (global.__slFontApplied) return;
+  global.__slFontApplied = true;
+
+  const getFontByWeight = (weight) => {
+    const w = String(weight || '400');
+    if (w === '800' || w === '900') return 'PlusJakartaSans_800ExtraBold';
+    if (w === '700' || w === 'bold') return 'PlusJakartaSans_700Bold';
+    if (w === '600') return 'PlusJakartaSans_600SemiBold';
+    if (w === '500') return 'PlusJakartaSans_500Medium';
+    return 'PlusJakartaSans_400Regular';
+  };
+
+  if (typeof Text.render === 'function') {
+    const oldTextRender = Text.render;
+    Text.render = function (...args) {
+      const origin = oldTextRender.call(this, ...args);
+      const flat = StyleSheet.flatten(origin?.props?.style) || {};
+      // Icon fonts (Feather, etc.) ya explicit monospace ko mat badlo
+      if (flat.fontFamily) return origin;
+      return React.cloneElement(origin, {
+        style: [origin.props.style, { fontFamily: getFontByWeight(flat.fontWeight), fontWeight: undefined }],
+      });
+    };
+  }
+
+  if (typeof TextInput.render === 'function') {
+    const oldInputRender = TextInput.render;
+    TextInput.render = function (...args) {
+      const origin = oldInputRender.call(this, ...args);
+      const flat = StyleSheet.flatten(origin?.props?.style) || {};
+      if (flat.fontFamily) return origin;
+      return React.cloneElement(origin, {
+        style: [origin.props.style, { fontFamily: getFontByWeight(flat.fontWeight), fontWeight: undefined }],
+      });
+    };
+  }
+};
+
 export default function App() {
+  const colorScheme = useColorScheme();
+  const [fontsLoaded] = useFonts({
+    PlusJakartaSans_400Regular,
+    PlusJakartaSans_500Medium,
+    PlusJakartaSans_600SemiBold,
+    PlusJakartaSans_700Bold,
+    PlusJakartaSans_800ExtraBold,
+  });
+
+  if (fontsLoaded) applyGlobalFont();
   const appState = useRef(AppState.currentState);
   const backgroundTime = useRef(null);
   
   const [appIsInactive, setAppIsInactive] = useState(false);
   const [blurEnabled, setBlurEnabled] = useState(true);
   const [isDbReady, setIsDbReady] = useState(false);
+  const [isForceLocked, setIsForceLocked] = useState(false); 
+
+  const clearSecureCache = async () => {
+    try {
+      const cacheDir = await FileSystem.readDirectoryAsync(FileSystem.cacheDirectory);
+      // 🚀 FAST STARTUP FIX: Saari temp files ek sath parallel delete hongi, app instant khulega!
+      const deletePromises = cacheDir
+        .filter(file => file.startsWith('secure_temp_') || file.startsWith('share_temp_') || file.startsWith('ext_'))
+        .map(file => FileSystem.deleteAsync(FileSystem.cacheDirectory + file, { idempotent: true }));
+      
+      if (deletePromises.length > 0) {
+        await Promise.all(deletePromises);
+      }
+    } catch (e) {
+      console.log("Cache clear error:", e);
+    }
+  };
 
   useEffect(() => {
-    // Database Initialization
     const setupDatabase = async () => {
       try {
         await initDB();
+        await clearSecureCache(); 
         setIsDbReady(true);
       } catch (error) {
         console.error("Database Init Error:", error);
@@ -48,41 +135,72 @@ export default function App() {
     checkBlurSettings();
 
     const subscription = AppState.addEventListener('change', async nextAppState => {
-      // Blur Logic
+      
       if (nextAppState.match(/inactive|background/)) {
-        setAppIsInactive(true);
+        if (!global.ignoreBackgroundLock && global.activeFlow !== 'IMPORT_FLOW') {
+            // 🚀 SECURITY FIRST: Recent apps me screen turant blur hogi, par key tabhi hategi jab app lock hoga!
+            setAppIsInactive(true);
+            backgroundTime.current = Date.now();
+        }
       } else {
-        setAppIsInactive(false);
         checkBlurSettings(); 
+        setTimeout(() => setAppIsInactive(false), 150);
       }
 
-      // Auto Lock Logic
       if (appState.current.match(/inactive|background/) && nextAppState === 'active') {
-        if (backgroundTime.current) {
-          const timeAwaySeconds = (Date.now() - backgroundTime.current) / 1000;
-          
-          const settings = await getSettings();
-          let timeLimit = 120; // Default 2 minutes
-          
-          if (settings?.autoLockTimer === '30 sec') timeLimit = 30;
-          if (settings?.autoLockTimer === '1 min') timeLimit = 60;
-          if (settings?.autoLockTimer === '2 min') timeLimit = 120;
-          if (settings?.autoLockTimer === '5 min') timeLimit = 300;
-          if (settings?.autoLockTimer === '10 min') timeLimit = 600;
+        
+        const isCurrentlyLocked = () => {
+          if (!navigationRef.isReady()) return true;
+          const routeName = navigationRef.getCurrentRoute()?.name;
+          return routeName === 'Lock' || routeName === 'Recovery';
+        };
 
-          if (timeAwaySeconds >= timeLimit) {
-            if (navigationRef.isReady()) {
-              const currentRoute = navigationRef.getCurrentRoute();
-              if (currentRoute && currentRoute.name !== 'Lock') {
-                navigationRef.reset({ index: 0, routes: [{ name: 'Lock' }] });
+        const forceLock = () => {
+           setIsForceLocked(true);
+           // 🛡️ Lock hote hi Vault Key aur decrypted filenames dono RAM se clear honge
+           clearActiveVaultKey();
+           clearFileStorageCache();
+           try {
+             if (navigationRef.isReady()) {
+               const currentRoute = navigationRef.getCurrentRoute();
+               if (currentRoute && currentRoute.name !== 'Lock') {
+                 navigationRef.reset({ index: 0, routes: [{ name: 'Lock' }] });
+               }
+             }
+           } catch (error) {
+             console.log("Navigation error bach gaya!");
+           }
+           setTimeout(() => setIsForceLocked(false), 400);
+        };
+
+        if (!global.ignoreBackgroundLock && global.activeFlow !== 'IMPORT_FLOW') {
+            if (!backgroundTime.current) {
+              forceLock();
+            } else {
+              const timeAwaySeconds = (Date.now() - backgroundTime.current) / 1000;
+              const settings = await getSettings();
+              let timeLimit = 120; 
+              
+              if (settings?.autoLockTimer === '30 sec') timeLimit = 30;
+              if (settings?.autoLockTimer === '1 min') timeLimit = 60;
+              if (settings?.autoLockTimer === '2 min') timeLimit = 120;
+              if (settings?.autoLockTimer === '5 min') timeLimit = 300;
+              if (settings?.autoLockTimer === '10 min') timeLimit = 600;
+
+              if (settings?.lockOnExit || timeAwaySeconds >= timeLimit || timeAwaySeconds < 0) {
+                forceLock();
+              } else if (!isCurrentlyLocked()) {
+                // 🚀 Sirf unlocked state me hi vault key RAM me restore karo
+                await ensureVaultKey();
               }
             }
-          }
+        } else if (!isCurrentlyLocked()) {
+            await ensureVaultKey();
         }
+        
+        backgroundTime.current = null;
+        setTimeout(() => { global.ignoreBackgroundLock = false; }, 500);
       } 
-      else if (nextAppState.match(/inactive|background/)) {
-        backgroundTime.current = Date.now();
-      }
       
       appState.current = nextAppState;
     });
@@ -90,10 +208,10 @@ export default function App() {
     return () => subscription.remove();
   }, []);
 
-  // Jab tak database load na ho jaye, loader dikhao
-  if (!isDbReady) {
+  if (!isDbReady || !fontsLoaded) {
+    const isDarkTheme = colorScheme === 'dark';
     return (
-      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#121212' }}>
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: isDarkTheme ? '#020617' : '#FFFFFF' }}>
         <ActivityIndicator size="large" color="#6C63FF" />
       </View>
     );
@@ -106,12 +224,12 @@ export default function App() {
           <NavigationContainer ref={navigationRef}>
             <AppNavigator />
           </NavigationContainer>
+          <AppAlertModal />
         </ThemeProvider>
       </SafeAreaProvider>
 
-      {/* Global Blur Overlay for Recents */}
-      {appIsInactive && blurEnabled && (
-        <View style={StyleSheet.absoluteFill} pointerEvents="none">
+      {(appIsInactive || isForceLocked) && blurEnabled && (
+        <View style={[StyleSheet.absoluteFill, { zIndex: 99999, elevation: 99999 }]} pointerEvents="auto">
           <BlurView intensity={100} tint="dark" style={StyleSheet.absoluteFill} />
         </View>
       )}

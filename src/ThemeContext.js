@@ -33,6 +33,42 @@ export const ThemeProvider = ({ children }) => {
     return () => subscription.remove();
   }, []);
 
+  // 🚀 CRASH-PROOF HEX SANITIZER: Hamesha valid 6-digit #RRGGBB dega (LinearGradient kabhi null crash nahi karega)
+  const normalizeHexColor = (color, fallback = '#8B5CF6') => {
+    if (typeof color !== 'string') return fallback;
+    const trimmed = color.trim();
+    if (/^#[0-9A-Fa-f]{6}$/.test(trimmed)) return trimmed.toUpperCase();
+    if (/^#[0-9A-Fa-f]{8}$/.test(trimmed)) return trimmed.slice(0, 7).toUpperCase();
+    if (/^#[0-9A-Fa-f]{3}$/.test(trimmed)) {
+      return `#${trimmed[1]}${trimmed[1]}${trimmed[2]}${trimmed[2]}${trimmed[3]}${trimmed[3]}`.toUpperCase();
+    }
+    const rgbMatch = trimmed.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i);
+    if (rgbMatch) {
+      const toHex = (n) => Math.max(0, Math.min(255, parseInt(n, 10))).toString(16).padStart(2, '0');
+      return `#${toHex(rgbMatch[1])}${toHex(rgbMatch[2])}${toHex(rgbMatch[3])}`.toUpperCase();
+    }
+    const hslMatch = trimmed.match(/^hsla?\(\s*([\d.]+)\s*,\s*([\d.]+)%\s*,\s*([\d.]+)%/i);
+    if (hslMatch) {
+      let h = parseFloat(hslMatch[1]) % 360;
+      if (h < 0) h += 360;
+      const s = Math.max(0, Math.min(100, parseFloat(hslMatch[2]))) / 100;
+      const l = Math.max(0, Math.min(100, parseFloat(hslMatch[3]))) / 100;
+      const c = (1 - Math.abs(2 * l - 1)) * s;
+      const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+      const m = l - c / 2;
+      let r = 0, g = 0, b = 0;
+      if (h < 60) { r = c; g = x; }
+      else if (h < 120) { r = x; g = c; }
+      else if (h < 180) { g = c; b = x; }
+      else if (h < 240) { g = x; b = c; }
+      else if (h < 300) { r = x; b = c; }
+      else { r = c; b = x; }
+      const toHex = (v) => Math.round((v + m) * 255).toString(16).padStart(2, '0');
+      return `#${toHex(r)}${toHex(g)}${toHex(b)}`.toUpperCase();
+    }
+    return fallback;
+  };
+
   const loadTheme = async () => {
     try {
       const savedDark = await AsyncStorage.getItem('DARK_MODE');
@@ -42,7 +78,13 @@ export const ThemeProvider = ({ children }) => {
       const savedAccentName = await AsyncStorage.getItem('ACCENT_NAME');
       const savedAccentHex = await AsyncStorage.getItem('ACCENT_HEX');
       if (savedAccentName) setAccentName(savedAccentName);
-      if (savedAccentHex) setAccentHex(savedAccentHex);
+      if (savedAccentHex) {
+        const cleanHex = normalizeHexColor(savedAccentHex);
+        setAccentHex(cleanHex);
+        if (cleanHex !== savedAccentHex) {
+          await AsyncStorage.setItem('ACCENT_HEX', cleanHex);
+        }
+      }
     } catch (e) { console.log("Error loading theme", e); }
   };
 
@@ -54,7 +96,7 @@ export const ThemeProvider = ({ children }) => {
   const changeAccentColor = async (name, hex) => {
     try {
       const safeName = name || 'Lavender';
-      const safeHex = hex || '#8B5CF6';
+      const safeHex = normalizeHexColor(hex);
       setAccentName(safeName); 
       setAccentHex(safeHex);
       await AsyncStorage.setItem('ACCENT_NAME', safeName);
@@ -62,20 +104,21 @@ export const ThemeProvider = ({ children }) => {
     } catch (e) { console.log("Error saving accent", e); }
   };
 
-  const primaryColor = accentHex || '#8B5CF6';
+  const primaryColor = normalizeHexColor(accentHex);
   const primaryLight = primaryColor + '20'; 
   const primaryGradient = [primaryColor, primaryColor + 'CC']; 
 
   const themeColors = {
-    background: isDark ? ['#0F172A', '#0F172A'] : ['#F8FAFC', '#F8FAFC'],
-    card: isDark ? '#1E293B' : '#FFFFFF',
+    background: isDark ? ['#020617', '#020617'] : ['#F8FAFC', '#F8FAFC'],
+    backgroundSolid: isDark ? '#020617' : '#F8FAFC',
+    card: isDark ? '#0F172A' : '#FFFFFF',
     textDark: isDark ? '#F8FAFC' : '#0F172A',
     textLight: isDark ? '#94A3B8' : '#64748B',
     primary: primaryColor,
     primaryLight: primaryLight,
     primaryGradient: primaryGradient,
-    separator: isDark ? '#334155' : '#E2E8F0',
-    inputBg: isDark ? '#0F172A' : '#F1F5F9',
+    separator: isDark ? '#1E293B' : '#E2E8F0',
+    inputBg: isDark ? '#1E293B' : '#F1F5F9',
     inputBorder: isDark ? '#334155' : '#E2E8F0',
     danger: '#EF4444',
     success: '#10B981',

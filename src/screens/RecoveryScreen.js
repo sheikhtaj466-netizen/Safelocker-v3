@@ -10,20 +10,49 @@ import * as Haptics from 'expo-haptics';
 import { BlurView } from 'expo-blur'; 
 
 import { ThemeContext } from '../ThemeContext';
-import { 
-  getRecoveryEmail, getEmailVerified, getRecoveryCode, 
-  saveMasterPin, clearAllData
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { showAppAlert } from '../components/AppAlertModal';
+import {
+  getRecoveryEmail, getEmailVerified, getRecoveryCode, getFakePin,
+  saveMasterPin, clearAllData, clearSecurityState, logActivity
 } from '../utils/storage';
+import { clearFileStorageCache } from '../utils/fileStorage';
 
 import { getDB } from '../utils/database';
 import { CryptoEngine } from '../utils/cryptoEngine';
 
 const API_BASE_URL = 'https://safelockers.sheikhtaj3010.workers.dev';
+const APP_API_SECRET = process.env.EXPO_PUBLIC_API_SECRET || '';
+const CODE_LOCK_KEY = 'RECOVERY_CODE_LOCK_UNTIL';
+
+const safeApiPost = async (endpoint, payload) => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(`${API_BASE_URL}${endpoint}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        ...(APP_API_SECRET ? { 'X-SafeLocker-Key': APP_API_SECRET } : {})
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+    const txt = await res.text();
+    try { return JSON.parse(txt); }
+    catch (e) { return { success: false, message: 'Server returned an invalid response.' }; }
+  } catch (err) {
+    clearTimeout(timer);
+    throw new Error(err?.name === 'AbortError' ? 'Request timed out. Check your connection.' : 'Unable to reach security server.');
+  }
+};
 
 // 🔥 SMART BOX FOR 6-DIGIT EMAIL OTP
 const SmartInputBox = ({ value, setValue, inputRef, isDark, themeColors, isError, length = 6 }) => (
   <View style={styles.otpContainer}>
-    <Pressable style={styles.otpPressableArea} onPress={() => { inputRef.current?.focus(); }}>
+    <View style={[styles.otpPressableArea, { pointerEvents: 'none' }]}>
       {Array.from({ length }).map((_, index) => {
         const isActive = value.length === index;
         const isFilled = value.length > index;
@@ -39,11 +68,14 @@ const SmartInputBox = ({ value, setValue, inputRef, isDark, themeColors, isError
           </View>
         );
       })}
-    </Pressable>
+    </View>
+    {/* 🚀 FIX: Input fills the whole container silently to guarantee Android keyboard pops up */}
     <TextInput 
-      ref={inputRef} style={styles.hiddenInput} 
-      keyboardType="number-pad" autoCapitalize="none"
-      maxLength={length} value={value} onChangeText={setValue} 
+      ref={inputRef} 
+      style={[StyleSheet.absoluteFillObject, { opacity: 0 }]} 
+      keyboardType="numeric" autoCapitalize="none"
+      maxLength={length} value={value} 
+      onChangeText={(v) => setValue(v.replace(/[^0-9]/g, ''))} 
       caretHidden={true} autoCorrect={false} blurOnSubmit={false}
     />
   </View>
@@ -71,7 +103,11 @@ export default function RecoveryScreen({ navigation }) {
   const [resendTimer, setResendTimer] = useState(30); 
   
   // 💡 STATE FOR INFO POPUP
+  // 💡 STATE FOR INFO POPUP & RESET FLOW
   const [infoModalVisible, setInfoModalVisible] = useState(false);
+  const [resetWarningVisible, setResetWarningVisible] = useState(false);
+  const [finalConfirmVisible, setFinalConfirmVisible] = useState(false);
+  const [resetSuccessVisible, setResetSuccessVisible] = useState(false);
   
   // Animations
   const shakeAnim = useRef(new Animated.Value(0)).current;
@@ -146,79 +182,114 @@ export default function RecoveryScreen({ navigation }) {
     }
   }, [inputCode]);
 
-  const handleSendOTP = async (purpose) => {
+   const handleSendOTP = async (purpose) => {
     if (!isEmailVerified || !savedEmail) {
-      return Alert.alert("Not Available", "You haven't verified a recovery email.");
+      if (purpose === 'RESET_VAULT') {
+        setResetWarningVisible(false);
+        setFinalConfirmVisible(true);
+        return;
+      }
+      return showAppAlert("Not Available", "You haven't verified a recovery email.");
     }
     
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/send-otp`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: savedEmail, otpType: purpose === 'RESET_VAULT' ? 'CRITICAL_RESET' : 'VERIFY_EMAIL' })
+      const data = await safeApiPost('/send-otp', {
+        email: savedEmail,
+        otpType: purpose === 'RESET_VAULT' ? 'VAULT_WIPE' : 'RECOVERY'
       });
-      const data = await res.json();
       setLoading(false);
       
       if (data.success) {
+        setResetWarningVisible(false); // 🚀 FIX: Popup abhi band hoga jab OTP success ho jayega!
         setOtpPurpose(purpose);
         setStep('EMAIL_OTP');
         setOtp('');
         setResendTimer(30); 
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         setTimeout(() => otpInputRef.current?.focus(), 500); 
-      } else { Alert.alert('Error', data.message); }
-    } catch (e) { setLoading(false); Alert.alert('Network Error', 'Ensure backend is running.'); }
+      } else { showAppAlert('Error', data.message); }
+    } catch (e) { setLoading(false); showAppAlert('Network Error', e.message || 'Unable to reach security server.'); }
   };
 
   const handleVerifyOTP = async () => {
     if (otp.length !== 6) return;
     Keyboard.dismiss(); setLoading(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/verify-otp`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: savedEmail, otp })
+      const data = await safeApiPost('/verify-otp', {
+        email: savedEmail,
+        otp,
+        otpType: otpPurpose === 'RESET_VAULT' ? 'VAULT_WIPE' : 'RECOVERY'
       });
-      const data = await res.json();
       setLoading(false);
       
       if (data.success) { 
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success); 
-        if (otpPurpose === 'RESET_VAULT') startWipingProcess(); else setStep('NEW_PIN'); 
+        // 🚀 Blueprint Logic: OTP verify hone ke baad Final Confirmation Modal kholo
+        if (otpPurpose === 'RESET_VAULT') setFinalConfirmVisible(true); else setStep('NEW_PIN'); 
       } 
       else { setOtp(''); triggerErrorShake(); setTimeout(() => otpInputRef.current?.focus(), 500); }
     } catch (e) { setLoading(false); setOtp(''); triggerErrorShake(); }
   };
 
-  const handleVerifyCode = () => {
+  const codeAttemptsRef = useRef(0);
+
+  const handleVerifyCode = async () => {
     if (!inputCode.trim()) return;
+
+    // 🛡️ RATE LIMITING: 5 galat attempts par 60s persistent lockout
+    const lockUntilStr = await AsyncStorage.getItem(CODE_LOCK_KEY);
+    if (lockUntilStr) {
+      const remaining = Math.ceil((parseInt(lockUntilStr, 10) - Date.now()) / 1000);
+      if (remaining > 0) {
+        showAppAlert('Too Many Attempts', `Please wait ${remaining}s before trying again.`);
+        setInputCode('');
+        return;
+      }
+      await AsyncStorage.removeItem(CODE_LOCK_KEY);
+    }
+
     const cleanInput = inputCode.replace(/[^0-9]/g, '');
     const cleanSaved = savedCode ? savedCode.replace(/[^0-9]/g, '') : '';
 
     if (cleanInput === cleanSaved && cleanSaved !== '') {
-      Keyboard.dismiss(); Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success); setStep('NEW_PIN');
-    } else { setInputCode(''); triggerErrorShake(); setTimeout(() => codeInputRef.current?.focus(), 500); }
+      codeAttemptsRef.current = 0;
+      await AsyncStorage.removeItem(CODE_LOCK_KEY);
+      Keyboard.dismiss();
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setStep('NEW_PIN');
+    } else {
+      codeAttemptsRef.current += 1;
+      await logActivity('Security', 'FAILED_RECOVERY_CODE', `Invalid offline recovery code attempt (${codeAttemptsRef.current}/5).`, 'CRITICAL');
+      if (codeAttemptsRef.current >= 5) {
+        await AsyncStorage.setItem(CODE_LOCK_KEY, String(Date.now() + 60000));
+        codeAttemptsRef.current = 0;
+        showAppAlert('Temporarily Locked', '5 failed attempts. Wait 60 seconds before trying again.');
+      }
+      setInputCode('');
+      triggerErrorShake();
+      setTimeout(() => codeInputRef.current?.focus(), 500);
+    }
   };
 
   const initiateSafeReset = () => {
-    Alert.alert(
-      "Safe Reset Vault", 
-      "This action will permanently WIPE all your encrypted data to protect your privacy. To proceed, we need to verify your identity via Email OTP.", 
-      [
-        { text: "Cancel", style: "cancel" },
-        { text: "Send OTP", style: "destructive", onPress: () => handleSendOTP('RESET_VAULT') }
-      ]
-    );
+    // 🚀 Blueprint Logic: OS Alert ki jagah apna Premium Custom Modal dikhao
+    setResetWarningVisible(true);
   };
 
   const startWipingProcess = () => {
+    setFinalConfirmVisible(false); // Final confirmation modal close karo
     setStep('WIPING_ANIMATION');
     Animated.timing(wipeFadeAnim, { toValue: 1, duration: 800, useNativeDriver: true }).start(async () => {
       try {
         await clearAllData();
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        setTimeout(() => { navigation.replace('Lock'); }, 1500);
-      } catch (error) { Alert.alert("Error", "Could not complete vault reset."); setStep('OPTIONS'); }
+        // 🚀 Blueprint Logic: Wipe hone ke baad Success Modal dikhao, phir 'Create New PIN' pe bhejo
+        setTimeout(() => { 
+          setStep('OPTIONS'); 
+          setResetSuccessVisible(true); 
+        }, 1500);
+      } catch (error) { showAppAlert("Error", "Could not complete vault reset."); setStep('OPTIONS'); }
     });
   };
 
@@ -242,7 +313,7 @@ export default function RecoveryScreen({ navigation }) {
     if (newPin.length !== 4 || confirmPin.length !== 4) return;
     if (newPin !== confirmPin) {
        triggerErrorShake(); setNewPin(''); setConfirmPin('');
-       return Alert.alert("Error", "PINs do not match.");
+       return showAppAlert("Error", "PINs do not match.");
     }
     
     setLoading(true);
@@ -251,16 +322,18 @@ export default function RecoveryScreen({ navigation }) {
       
       if (masterKey) {
         await CryptoEngine.resetPinWithRecovery(masterKey, newPin);
-        await saveMasterPin(newPin); 
+        await saveMasterPin(newPin);
+        await clearSecurityState();
+        await logActivity('Security', 'MASTER_PIN_RECOVERED', 'Master PIN was successfully reset via Account Recovery.', 'CRITICAL');
         setLoading(false);
         showPremiumSuccess(); 
       } else {
         setLoading(false);
-        Alert.alert("Security Alert", "Recovery token is missing or corrupted.");
+        showAppAlert("Security Alert", "Recovery token is missing or corrupted.");
       }
     } catch (error) {
       setLoading(false);
-      Alert.alert("System Error", "Failed to secure vault with new PIN.");
+      showAppAlert("System Error", "Failed to secure vault with new PIN.");
     }
   };
 
@@ -272,7 +345,7 @@ export default function RecoveryScreen({ navigation }) {
   };
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#121212' : '#FAFAFB' }]}>
+    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#020617' : '#F8FAFC' }]}>
       
       {/* 🚀 PREMIUM INFO GUIDE OVERLAY (I-BUTTON POPUP) */}
       {infoModalVisible && (
@@ -334,6 +407,85 @@ export default function RecoveryScreen({ navigation }) {
         </Modal>
       )}
 
+      {/* 🚀 1. Safe Reset Warning Popup */}
+      {resetWarningVisible && (
+        <Modal transparent animationType="fade" visible={true} onRequestClose={() => setResetWarningVisible(false)}>
+          <View style={styles.premiumSuccessOverlay}>
+            <BlurView intensity={30} tint={isDark ? "dark" : "light"} style={StyleSheet.absoluteFill} />
+            <View style={[styles.infoCard, { backgroundColor: isDark ? themeColors.card : '#FFFFFF', borderColor: isDark ? '#334155' : '#E2E8F0', padding: 24 }]}>
+              <View style={[styles.infoIconBox, { backgroundColor: '#FEF2F2', width: 64, height: 64, borderRadius: 32 }]}>
+                <Feather name="alert-triangle" size={32} color="#EF4444" />
+              </View>
+              <Text style={[styles.infoTitle, { color: isDark ? '#FFF' : '#111827', marginTop: 10, fontSize: 22, textAlign: 'center' }]}>Safe Reset Vault</Text>
+              <Text style={[styles.infoSub, { color: themeColors.textLight, marginTop: 10, textAlign: 'center', lineHeight: 22 }]}>
+                This will permanently delete all encrypted data stored in your vault. This action cannot be undone. To continue, verify your identity using the email OTP.
+              </Text>
+              <View style={{ width: '100%', flexDirection: 'row', gap: 12, marginTop: 20 }}>
+                <TouchableOpacity style={{ flex: 1, height: 50, borderRadius: 100, backgroundColor: isDark ? '#1E293B' : '#F1F5F9', justifyContent: 'center', alignItems: 'center' }} onPress={() => setResetWarningVisible(false)}>
+                  <Text style={{ color: isDark ? '#94A3B8' : '#64748B', fontWeight: '700' }}>Cancel</Text>
+                </TouchableOpacity>
+                {/* 🚀 FIX: Loading Animation ab button ke andar aayega */}
+                <TouchableOpacity 
+                  style={{ flex: 1, height: 50, borderRadius: 100, backgroundColor: loading ? primaryColor + '80' : primaryColor, justifyContent: 'center', alignItems: 'center' }} 
+                  onPress={() => handleSendOTP('RESET_VAULT')}
+                  disabled={loading}
+                >
+                  {loading ? <ActivityIndicator color="#FFF" /> : <Text style={{ color: '#FFF', fontWeight: 'bold' }}>Send OTP</Text>}
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
+      )}
+
+      {/* 🚀 2. Final Confirmation Popup (After OTP) */}
+      {finalConfirmVisible && (
+        <Modal transparent animationType="fade" visible={true} onRequestClose={() => setFinalConfirmVisible(false)}>
+          <View style={styles.premiumSuccessOverlay}>
+            <BlurView intensity={30} tint={isDark ? "dark" : "light"} style={StyleSheet.absoluteFill} />
+            <View style={[styles.infoCard, { backgroundColor: isDark ? themeColors.card : '#FFFFFF', borderColor: isDark ? '#334155' : '#E2E8F0', padding: 24 }]}>
+              <View style={[styles.infoIconBox, { backgroundColor: '#FEF2F2', width: 64, height: 64, borderRadius: 32 }]}>
+                <Feather name="trash-2" size={32} color="#EF4444" />
+              </View>
+              <Text style={[styles.infoTitle, { color: isDark ? '#FFF' : '#111827', marginTop: 10, fontSize: 22, textAlign: 'center' }]}>Final Confirmation</Text>
+              <Text style={[styles.infoSub, { color: themeColors.textLight, marginTop: 10, textAlign: 'center', lineHeight: 22 }]}>
+                Your identity has been verified. Do you really want to reset your vault? All encrypted data will be permanently deleted.
+              </Text>
+              <View style={{ width: '100%', flexDirection: 'row', gap: 12, marginTop: 20 }}>
+                <TouchableOpacity style={{ flex: 1, height: 50, borderRadius: 100, backgroundColor: isDark ? '#1E293B' : '#F1F5F9', justifyContent: 'center', alignItems: 'center' }} onPress={() => { setFinalConfirmVisible(false); setStep('OPTIONS'); }}>
+                  <Text style={{ color: isDark ? '#94A3B8' : '#64748B', fontWeight: '700' }}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={{ flex: 1, height: 50, borderRadius: 100, backgroundColor: '#EF4444', justifyContent: 'center', alignItems: 'center' }} onPress={startWipingProcess}>
+                  <Text style={{ color: '#FFF', fontWeight: 'bold' }}>Reset Vault</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
+      )}
+
+      {/* 🚀 3. Reset Success Popup */}
+      {resetSuccessVisible && (
+        <Modal transparent animationType="fade" visible={true}>
+          <View style={styles.premiumSuccessOverlay}>
+            <BlurView intensity={30} tint={isDark ? "dark" : "light"} style={StyleSheet.absoluteFill} />
+            <View style={[styles.infoCard, { backgroundColor: isDark ? themeColors.card : '#FFFFFF', borderColor: isDark ? '#334155' : '#E2E8F0', padding: 24 }]}>
+              <View style={[styles.infoIconBox, { backgroundColor: '#EAFBF3', width: 64, height: 64, borderRadius: 32 }]}>
+                <Feather name="check" size={36} color="#2ECC71" />
+              </View>
+              <Text style={[styles.infoTitle, { color: isDark ? '#FFF' : '#111827', marginTop: 10, fontSize: 22, textAlign: 'center' }]}>Vault Reset Successfully</Text>
+              <Text style={[styles.infoSub, { color: themeColors.textLight, marginTop: 10, textAlign: 'center', lineHeight: 22 }]}>
+                Your vault is now empty. Create a new Master PIN to continue using SafeLocker.
+              </Text>
+              {/* 🚀 FIX: Ab ye direct LockScreen pe bhejega fresh setup ke liye */}
+              <TouchableOpacity style={{ width: '100%', height: 50, borderRadius: 100, backgroundColor: primaryColor, justifyContent: 'center', alignItems: 'center', marginTop: 20 }} onPress={() => { setResetSuccessVisible(false); navigation.replace('Lock'); }}>
+                <Text style={{ color: '#FFF', fontWeight: 'bold' }}>Create New PIN</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+      )}
+
       {/* HEADER */}
       {step !== 'WIPING_ANIMATION' && (
         <View style={[styles.header, { paddingTop: Platform.OS === 'android' ? 20 : 0 }]}>
@@ -361,17 +513,22 @@ export default function RecoveryScreen({ navigation }) {
               <Text style={[styles.title, { color: isDark ? '#FFF' : '#111827' }]}>Forgot Master PIN?</Text>
               <Text style={[styles.subtitle, { color: themeColors.textLight }]}>Choose a secure method to verify your identity and restore access to your vault.</Text>
 
-              <TouchableOpacity style={[styles.optionCard, { backgroundColor: isDark ? themeColors.card : '#FFFFFF', borderColor: isDark ? themeColors.separator : '#F3F4F6' }, !isEmailVerified && { opacity: 0.6 }]} activeOpacity={0.7} onPress={() => handleSendOTP('RECOVER_PIN')}>
-                <View style={[styles.optionIcon, { backgroundColor: themeColors.iconBg.email }]}><Feather name="mail" size={24} color={themeColors.iconColor.email} /></View>
+              {/* 🚀 FIX: Added Loading Animation & Disabled state while sending OTP */}
+              <TouchableOpacity style={[styles.optionCard, { backgroundColor: isDark ? themeColors.card : '#FFFFFF', borderColor: isDark ? themeColors.separator : '#F3F4F6' }, (!isEmailVerified || loading) && { opacity: 0.6 }]} activeOpacity={0.7} onPress={() => handleSendOTP('RECOVER_PIN')} disabled={loading}>
+                <View style={[styles.optionIcon, { backgroundColor: primaryColor + '15' }]}><Feather name="mail" size={24} color={primaryColor} /></View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.optionTitle, { color: isDark ? '#FFF' : '#111827' }]}>Email Recovery</Text>
-                  <Text style={[styles.optionSub, { color: themeColors.textLight }]}>{isEmailVerified ? `Send OTP to ${getMaskedEmail(savedEmail)}` : 'Not setup'}</Text>
+                  <Text style={[styles.optionSub, { color: themeColors.textLight }]}>{isEmailVerified ? (loading ? 'Sending OTP...' : `Send OTP to ${getMaskedEmail(savedEmail)}`) : 'Not setup'}</Text>
                 </View>
-                <Feather name="chevron-right" size={20} color={themeColors.textLight} />
+                {loading ? (
+                  <ActivityIndicator size="small" color={primaryColor} />
+                ) : (
+                  <Feather name="chevron-right" size={20} color={themeColors.textLight} />
+                )}
               </TouchableOpacity>
 
               <TouchableOpacity style={[styles.optionCard, { backgroundColor: isDark ? themeColors.card : '#FFFFFF', borderColor: isDark ? themeColors.separator : '#F3F4F6' }]} activeOpacity={0.7} onPress={() => { setStep('CODE_ENTRY'); setTimeout(() => codeInputRef.current?.focus(), 500); }}>
-                <View style={[styles.optionIcon, { backgroundColor: themeColors.iconBg.security }]}><Feather name="key" size={24} color={themeColors.iconColor.security} /></View>
+                <View style={[styles.optionIcon, { backgroundColor: '#10B98115' }]}><Feather name="key" size={24} color="#10B981" /></View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.optionTitle, { color: isDark ? '#FFF' : '#111827' }]}>Use Recovery Code</Text>
                   <Text style={[styles.optionSub, { color: themeColors.textLight }]}>Enter your offline security key</Text>
@@ -435,7 +592,7 @@ export default function RecoveryScreen({ navigation }) {
           {/* CODE ENTRY SCREEN */}
           {step === 'CODE_ENTRY' && (
             <View style={styles.content}>
-              <View style={[styles.iconCircle, { backgroundColor: themeColors.iconBg.security }]}><Feather name="key" size={40} color={themeColors.iconColor.security} /></View>
+              <View style={[styles.iconCircle, { backgroundColor: '#10B98115' }]}><Feather name="key" size={40} color="#10B981" /></View>
               <Text style={[styles.title, { color: isDark ? '#FFF' : '#111827' }]}>Recovery Code</Text>
               <Text style={[styles.subtitle, { color: themeColors.textLight }]}>Enter your 4 to 6 digit offline recovery code.</Text>
               
@@ -476,8 +633,9 @@ export default function RecoveryScreen({ navigation }) {
               <Text style={[styles.subtitle, { color: themeColors.textLight }]}>Create a new 4-digit Master PIN to secure your vault. No data will be lost.</Text>
               
               <Animated.View style={{ width: '100%', transform: [{ translateX: shakeAnim }] }}>
-                <TextInput style={[styles.input, { backgroundColor: isDark ? themeColors.inputBg : '#FFFFFF', color: isDark ? '#FFF' : '#111827', borderColor: isError ? '#EF4444' : (isDark ? themeColors.separator : '#E5E7EB') }]} value={newPin} onChangeText={(v) => { setNewPin(v); setIsError(false); }} keyboardType="number-pad" maxLength={4} placeholder="New PIN" placeholderTextColor={themeColors.textLight} secureTextEntry autoFocus />
-                <TextInput style={[styles.input, { marginTop: 16, backgroundColor: isDark ? themeColors.inputBg : '#FFFFFF', color: isDark ? '#FFF' : '#111827', borderColor: isError ? '#EF4444' : (isDark ? themeColors.separator : '#E5E7EB') }]} value={confirmPin} onChangeText={(v) => { setConfirmPin(v); setIsError(false); }} keyboardType="number-pad" maxLength={4} placeholder="Confirm PIN" placeholderTextColor={themeColors.textLight} secureTextEntry />
+                {/* 🚀 FIX: Forced Numeric Keyboard and Strict Number Filter applied */}
+                <TextInput style={[styles.input, { backgroundColor: isDark ? themeColors.inputBg : '#FFFFFF', color: isDark ? '#FFF' : '#111827', borderColor: isError ? '#EF4444' : (isDark ? themeColors.separator : '#E5E7EB') }]} value={newPin} onChangeText={(v) => { setNewPin(v.replace(/[^0-9]/g, '')); setIsError(false); }} keyboardType="numeric" maxLength={4} placeholder="New PIN" placeholderTextColor={themeColors.textLight} secureTextEntry autoFocus />
+                <TextInput style={[styles.input, { marginTop: 16, backgroundColor: isDark ? themeColors.inputBg : '#FFFFFF', color: isDark ? '#FFF' : '#111827', borderColor: isError ? '#EF4444' : (isDark ? themeColors.separator : '#E5E7EB') }]} value={confirmPin} onChangeText={(v) => { setConfirmPin(v.replace(/[^0-9]/g, '')); setIsError(false); }} keyboardType="numeric" maxLength={4} placeholder="Confirm PIN" placeholderTextColor={themeColors.textLight} secureTextEntry />
               </Animated.View>
 
               {loading ? (
@@ -522,7 +680,7 @@ const styles = StyleSheet.create({
   iconCircle: { width: 88, height: 88, borderRadius: 28, justifyContent: 'center', alignItems: 'center', marginBottom: 24 },
   title: { fontSize: 26, fontWeight: '900', marginBottom: 12, textAlign: 'center', letterSpacing: -0.5 },
   subtitle: { fontSize: 15, textAlign: 'center', lineHeight: 22, marginBottom: 32, fontWeight: '500' },
-  optionCard: { width: '100%', flexDirection: 'row', alignItems: 'center', padding: 18, borderRadius: 20, marginBottom: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.03, shadowRadius: 10, elevation: 2, borderWidth: 1 },
+  optionCard: { width: '100%', flexDirection: 'row', alignItems: 'center', padding: 18, borderRadius: 24, marginBottom: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.03, shadowRadius: 10, elevation: 2, borderWidth: 1 },
   optionIcon: { width: 48, height: 48, borderRadius: 14, justifyContent: 'center', alignItems: 'center', marginRight: 16 },
   optionTitle: { fontSize: 16, fontWeight: '800', marginBottom: 4 },
   optionSub: { fontSize: 13, fontWeight: '600' },
@@ -544,12 +702,12 @@ const styles = StyleSheet.create({
   spamNoteText: { fontSize: 12, fontWeight: '500', textAlign: 'center', lineHeight: 18, flexShrink: 1 },
 
   premiumSuccessOverlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: 'rgba(0,0,0,0.5)' },
-  successCard: { width: '100%', maxWidth: 280, padding: 32, borderRadius: 36, alignItems: 'center', shadowColor: '#000', shadowOffset: {width: 0, height: 16}, shadowOpacity: 0.2, shadowRadius: 24, elevation: 15, borderWidth: 1, borderColor: 'rgba(16, 185, 129, 0.2)' },
+  successCard: { width: '100%', maxWidth: 280, padding: 28, borderRadius: 28, alignItems: 'center', shadowColor: '#000', shadowOffset: {width: 0, height: 16}, shadowOpacity: 0.2, shadowRadius: 24, elevation: 15, borderWidth: 1, borderColor: 'rgba(16, 185, 129, 0.2)' },
   successIconBox: { width: 64, height: 64, borderRadius: 32, backgroundColor: 'rgba(16, 185, 129, 0.12)', justifyContent: 'center', alignItems: 'center', marginBottom: 20 },
   successTitle: { fontSize: 20, fontWeight: '900', marginBottom: 6, letterSpacing: -0.5 },
   successSub: { fontSize: 14, textAlign: 'center', fontWeight: '500', lineHeight: 22 },
 
-  infoCard: { width: '100%', maxWidth: 340, padding: 28, borderRadius: 36, alignItems: 'center', shadowColor: '#000', shadowOffset: {width: 0, height: 20}, shadowOpacity: 0.25, shadowRadius: 30, elevation: 20, borderWidth: 1 },
+  infoCard: { width: '100%', maxWidth: 340, padding: 24, borderRadius: 28, alignItems: 'center', shadowColor: '#000', shadowOffset: {width: 0, height: 20}, shadowOpacity: 0.25, shadowRadius: 30, elevation: 20, borderWidth: 1 },
   infoIconBox: { width: 64, height: 64, borderRadius: 24, justifyContent: 'center', alignItems: 'center', marginBottom: 20 },
   infoTitle: { fontSize: 22, fontWeight: '900', marginBottom: 6, letterSpacing: -0.5, textAlign: 'center' },
   infoSub: { fontSize: 14, textAlign: 'center', fontWeight: '500', marginBottom: 24 },

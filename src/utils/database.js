@@ -7,14 +7,13 @@ export const initDB = () => {
   try {
     db = SQLite.openDatabaseSync('safelocker_vault.db');
 
-    // 🚀 ULTRA PERFORMANCE BOOSTERS FOR 10,000+ ITEMS (NO LAG, NO CRASH)
-    db.execSync('PRAGMA journal_mode = WAL;'); // Write-Ahead Logging for hyper-fast saves
-    db.execSync('PRAGMA synchronous = NORMAL;'); // UI thread ko block hone se rokta hai
-    db.execSync('PRAGMA cache_size = -20000;'); // 20MB Memory cache taaki data instantly load ho
+    // 🚀 ULTRA PERFORMANCE BOOSTERS
+    db.execSync('PRAGMA busy_timeout = 5000;');
+    db.execSync('PRAGMA journal_mode = WAL;'); 
+    db.execSync('PRAGMA synchronous = NORMAL;'); 
+    db.execSync('PRAGMA cache_size = -20000;'); 
 
-    // =========================================
-    // 1. ENTRIES TABLE 
-    // ==========================================
+    // 1. ENTRIES TABLE (Split queries to prevent Expo crash)
     db.execSync(`
       CREATE TABLE IF NOT EXISTS entries (
         id TEXT PRIMARY KEY,
@@ -29,12 +28,9 @@ export const initDB = () => {
       );
     `);
 
-    // Safe Migration (No try/catch overhead needed if done correctly, but kept for safety)
     try { db.execSync(`ALTER TABLE entries ADD COLUMN is_decoy INTEGER DEFAULT 0;`); } catch (e) {}
 
-    // ==========================================
     // 2. FOLDERS TABLE
-    // ==========================================
     db.execSync(`
       CREATE TABLE IF NOT EXISTS folders (
         id TEXT PRIMARY KEY,
@@ -46,9 +42,7 @@ export const initDB = () => {
       );
     `);
 
-    // ==========================================
     // 3. FILES TABLE
-    // ==========================================
     db.execSync(`
       CREATE TABLE IF NOT EXISTS files (
         id TEXT PRIMARY KEY,
@@ -70,19 +64,19 @@ export const initDB = () => {
       );
     `);
 
-    // ==========================================
-    // 4. SMART INDEXES (Data badhne par Fast Loading ke liye)
-    // ==========================================
-    db.execSync(`
-      CREATE INDEX IF NOT EXISTS idx_entries_decoy ON entries(is_decoy);
-      CREATE INDEX IF NOT EXISTS idx_files_folder ON files(folder_id);
-      CREATE INDEX IF NOT EXISTS idx_files_favorite ON files(is_favorite);
-      CREATE INDEX IF NOT EXISTS idx_files_trashed ON files(is_trashed);
-      CREATE INDEX IF NOT EXISTS idx_files_hidden ON files(is_hidden);
-      CREATE INDEX IF NOT EXISTS idx_files_recent ON files(last_opened_at DESC);
-    `);
+    // 4. SMART INDEXES (🚀 PREMIUM OPTIMIZATION FOR 15K+ ENTRIES)
+    db.execSync(`CREATE INDEX IF NOT EXISTS idx_entries_decoy ON entries(is_decoy);`);
+    db.execSync(`CREATE INDEX IF NOT EXISTS idx_entries_type ON entries(type);`);
+    db.execSync(`CREATE INDEX IF NOT EXISTS idx_entries_title ON entries(title_enc);`);
     
-    console.log('✅ SQLite Database with WAL Mode & Hyper Caching is Ready!');
+    db.execSync(`CREATE INDEX IF NOT EXISTS idx_files_folder ON files(folder_id);`);
+    db.execSync(`CREATE INDEX IF NOT EXISTS idx_files_favorite ON files(is_favorite);`);
+    db.execSync(`CREATE INDEX IF NOT EXISTS idx_files_trashed ON files(is_trashed);`);
+    db.execSync(`CREATE INDEX IF NOT EXISTS idx_files_hidden ON files(is_hidden);`);
+    db.execSync(`CREATE INDEX IF NOT EXISTS idx_files_recent ON files(last_opened_at DESC);`);
+    db.execSync(`CREATE INDEX IF NOT EXISTS idx_files_ext ON files(extension);`);
+    
+    console.log('✅ SQLite Database is Ready & Indexed!');
     return true;
   } catch (error) {
     console.error('❌ Database initialization failed:', error);
@@ -90,4 +84,4 @@ export const initDB = () => {
   }
 };
 
-export const getDB = () => db;
+export const getDB = () => {   if (!db) {     initDB();   }   return db; };

@@ -2,8 +2,18 @@
 import { Platform } from 'react-native';
 
 const API_BASE_URL = 'https://safelockers.sheikhtaj3010.workers.dev';
+const APP_API_SECRET = process.env.EXPO_PUBLIC_API_SECRET || '';
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export const sendPremiumTestMail = async (targetEmail) => {
+  const cleanEmail = String(targetEmail || '').trim().toLowerCase();
+  if (!EMAIL_REGEX.test(cleanEmail)) {
+    return { success: false, message: 'Invalid email address.' };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+
   try {
     // Premium Smart Payload based on your Blueprint
     const payload = {
@@ -18,21 +28,32 @@ export const sendPremiumTestMail = async (targetEmail) => {
       }
     };
 
-    // Replace '/send-test-mail' with your actual Cloudflare worker route for custom templates
+    payload.email = cleanEmail;
+
     const response = await fetch(`${API_BASE_URL}/send-test-mail`, {
       method: 'POST',
       headers: {
         'Accept': 'application/json',
-        'Content-Type': 'application/json'
+        'Content-Type': 'application/json',
+        ...(APP_API_SECRET ? { 'X-SafeLocker-Key': APP_API_SECRET } : {})
       },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
+      signal: controller.signal
     });
 
-    const data = await response.json();
-    return { success: data.success, message: data.message };
+    clearTimeout(timer);
+    const rawText = await response.text();
+    let data = {};
+    try { data = JSON.parse(rawText); }
+    catch (e) { return { success: false, message: 'Server returned an invalid response.' }; }
+
+    return { success: !!data.success, message: data.message };
     
   } catch (error) {
-    // Failsafe error mapping
-    return { success: false, message: 'Network error or backend unreachable.' };
+    clearTimeout(timer);
+    return {
+      success: false,
+      message: error?.name === 'AbortError' ? 'Request timed out. Check your internet.' : 'Network error or backend unreachable.'
+    };
   }
 };
