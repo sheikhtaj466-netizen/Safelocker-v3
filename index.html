@@ -4,16 +4,21 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
     <title>SafeLocker v3.0 | Military-Grade Offline Vault</title>
-    <meta name="description" content="Zero internet required. Absolute privacy. Your personal offline vault secured by local AES-256 encryption.">
+    <meta name="description" content="Zero internet required. Absolute privacy. Your personal offline vault secured locally by military-grade AES-256 SQLite encryption.">
     <meta name="theme-color" content="#020617">
-    
+
+    <!-- Open Graph / Social Share Preview -->
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="SafeLocker v3.0 — Zero-Knowledge Offline Vault">
+    <meta property="og:description" content="Store passwords, cards, photos & private documents locally with AES-256 encryption, Decoy PIN & encrypted .slbackup engine.">
+
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
-    
-    <!-- Google Fonts: Inter & JetBrains Mono -->
+
+    <!-- Google Fonts: Plus Jakarta Sans (App Matched) & JetBrains Mono -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
     <script>
         tailwind.config = {
@@ -21,8 +26,8 @@
             theme: {
                 extend: {
                     fontFamily: {
-                        sans: ['Inter', 'sans-serif'],
-                        mono: ['JetBrains Mono', 'monospace'],
+                        sans: ['"Plus Jakarta Sans"', 'sans-serif'],
+                        mono: ['"JetBrains Mono"', 'monospace'],
                     },
                     colors: {
                         vault: {
@@ -43,10 +48,10 @@
             -webkit-tap-highlight-color: transparent;
             box-sizing: border-box;
         }
-        html, body { 
-            font-family: 'Inter', sans-serif; 
-            background-color: #020617; 
-            color: #F8FAFC; 
+        html, body {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            background-color: #020617;
+            color: #F8FAFC;
             overflow-x: hidden;
             scroll-behavior: smooth;
         }
@@ -54,43 +59,42 @@
         /* Subtle Cyber Grid Background */
         .bg-grid-pattern {
             background-size: 32px 32px;
-            background-image: 
-                linear-gradient(to right, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
-                linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
-            mask-image: radial-gradient(ellipse 85% 65% at 50% 15%, black 45%, transparent 100%);
-            -webkit-mask-image: radial-gradient(ellipse 85% 65% at 50% 15%, black 45%, transparent 100%);
+            background-image:
+                linear-gradient(to right, rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+            mask-image: radial-gradient(ellipse 85% 65% at 50% 12%, black 45%, transparent 100%);
+            -webkit-mask-image: radial-gradient(ellipse 85% 65% at 50% 12%, black 45%, transparent 100%);
         }
 
-        /* Glassmorphic Luxury Card */
+        /* Glassmorphic Luxury Card (#0F172A Base) */
         .glass-card {
-            background: rgba(15, 23, 42, 0.72);
+            background: rgba(15, 23, 42, 0.78);
             backdrop-filter: blur(22px);
             -webkit-backdrop-filter: blur(22px);
-            border: 1px solid rgba(255, 255, 255, 0.08);
-            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+            border: 1px solid rgba(148, 163, 184, 0.12);
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.07);
         }
 
         .glass-card-hover {
-            transition: all 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+            transition: transform 0.26s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.26s ease, box-shadow 0.26s ease;
         }
         .glass-card-hover:hover {
-            border-color: rgba(139, 92, 246, 0.4);
+            border-color: rgba(139, 92, 246, 0.42);
             transform: translateY(-2px);
-            box-shadow: 0 24px 60px rgba(108, 92, 231, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+            box-shadow: 0 24px 56px rgba(108, 92, 231, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.12);
         }
 
         /* Smooth Fade-Up Entry Animation */
         .animate-fade-up {
-            animation: fadeUp 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+            animation: fadeUp 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
             opacity: 0;
             transform: translateY(14px);
         }
-
-        .delay-1 { animation-delay: 0.06s; }
-        .delay-2 { animation-delay: 0.12s; }
-        .delay-3 { animation-delay: 0.18s; }
-        .delay-4 { animation-delay: 0.24s; }
-        .delay-5 { animation-delay: 0.30s; }
+        .delay-1 { animation-delay: 0.05s; }
+        .delay-2 { animation-delay: 0.11s; }
+        .delay-3 { animation-delay: 0.17s; }
+        .delay-4 { animation-delay: 0.23s; }
+        .delay-5 { animation-delay: 0.29s; }
 
         @keyframes fadeUp {
             to {
@@ -99,7 +103,7 @@
             }
         }
 
-        /* Separate Float Animation so it never conflicts with fadeUp opacity */
+        /* Floating Emblem */
         @keyframes floatSlow {
             0%, 100% { transform: translateY(0px); }
             50% { transform: translateY(-5px); }
@@ -108,7 +112,7 @@
             animation: floatSlow 3.8s ease-in-out infinite;
         }
 
-        /* Button Shimmer Effect */
+        /* Primary Button Shimmer */
         .btn-shimmer {
             position: relative;
             overflow: hidden;
@@ -117,40 +121,40 @@
             content: '';
             position: absolute;
             top: -50%;
-            left: -60%;
+            left: -65%;
             width: 38%;
             height: 200%;
-            background: linear-gradient(to right, transparent, rgba(255, 255, 255, 0.4), transparent);
-            transform: rotate(25deg);
-            animation: shimmerSwipe 4s infinite;
+            background: linear-gradient(to right, transparent, rgba(255, 255, 255, 0.45), transparent);
+            transform: rotate(24deg);
+            animation: shimmerSwipe 4.2s infinite;
         }
         @keyframes shimmerSwipe {
-            0% { left: -60%; }
-            25%, 100% { left: 140%; }
+            0% { left: -65%; }
+            24%, 100% { left: 145%; }
         }
     </style>
 </head>
-<body class="min-h-screen flex flex-col justify-start relative selection:bg-indigo-500 selection:text-white">
+<body class="min-h-screen flex flex-col justify-start relative selection:bg-violet-500 selection:text-white">
 
     <!-- Ambient Background Glows & Grid -->
     <div class="fixed inset-0 bg-grid-pattern pointer-events-none -z-20"></div>
-    <div class="fixed top-[-100px] left-1/2 -translate-x-1/2 w-[480px] sm:w-[680px] h-[340px] bg-indigo-600/20 rounded-full blur-[130px] pointer-events-none -z-10"></div>
-    <div class="fixed bottom-[-120px] left-1/2 -translate-x-1/2 w-[380px] sm:w-[540px] h-[260px] bg-purple-600/10 rounded-full blur-[120px] pointer-events-none -z-10"></div>
+    <div class="fixed top-[-110px] left-1/2 -translate-x-1/2 w-[460px] sm:w-[700px] h-[340px] bg-violet-600/20 rounded-full blur-[130px] pointer-events-none -z-10"></div>
+    <div class="fixed bottom-[-130px] left-1/2 -translate-x-1/2 w-[380px] sm:w-[560px] h-[260px] bg-indigo-600/12 rounded-full blur-[120px] pointer-events-none -z-10"></div>
 
     <!-- Top Minimal Navbar -->
     <header class="w-full max-w-3xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-2 flex items-center justify-between animate-fade-up">
         <div class="flex items-center gap-2.5">
-            <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center shadow-lg shadow-indigo-500/25">
+            <div class="w-9 h-9 rounded-[12px] bg-gradient-to-br from-violet-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-violet-500/25 border border-white/15">
                 <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path>
                 </svg>
             </div>
             <span class="font-extrabold tracking-tight text-white text-base sm:text-lg">SafeLocker</span>
-            <span class="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 border border-indigo-500/25">v3.0</span>
+            <span class="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-md bg-violet-500/15 text-violet-300 border border-violet-500/25">v3.0</span>
         </div>
 
-        <button onclick="openQrModal()" class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] px-3.5 py-2 rounded-xl transition active:scale-95">
-            <svg class="w-3.5 h-3.5 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <button onclick="openQrModal()" class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-300 hover:text-white bg-slate-900/80 hover:bg-slate-800/90 border border-slate-800 hover:border-violet-500/40 px-3.5 py-2 rounded-2xl transition active:scale-95">
+            <svg class="w-3.5 h-3.5 text-violet-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"></path>
             </svg>
             <span>Share / QR</span>
@@ -159,9 +163,9 @@
 
     <!-- Main Content Container -->
     <main class="relative z-10 flex-1 flex flex-col items-center px-4 sm:px-6 pt-4 sm:pt-6 pb-6 w-full max-w-3xl mx-auto text-center">
-        
+
         <!-- Live Security Status Pill -->
-        <div class="animate-fade-up inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 mb-5">
+        <div class="animate-fade-up inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 mb-5">
             <span class="relative flex h-2 w-2 shrink-0">
                 <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                 <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
@@ -169,54 +173,61 @@
             <span class="text-[10px] sm:text-[11px] font-bold tracking-wider uppercase text-emerald-400 whitespace-nowrap">Zero-Knowledge • AES-256 Offline Core</span>
         </div>
 
-        <!-- 3D-Styled Cyber Shield Emblem (Fixed Dual Wrapper so it never turns invisible!) -->
+        <!-- 3D-Styled Shield Emblem -->
         <div class="animate-fade-up delay-1 mb-5">
             <div class="relative animate-float inline-block">
-                <div class="absolute -inset-3 bg-gradient-to-tr from-indigo-500/35 to-purple-500/35 rounded-3xl blur-xl -z-10"></div>
-                <div class="w-20 h-20 rounded-[26px] glass-card flex items-center justify-center relative border border-white/15">
-                    <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-indigo-500 via-indigo-600 to-purple-700 flex items-center justify-center shadow-inner">
+                <div class="absolute -inset-3 bg-gradient-to-tr from-violet-500/35 to-indigo-500/35 rounded-3xl blur-xl -z-10"></div>
+                <div class="w-20 h-20 rounded-[24px] glass-card flex items-center justify-center relative border border-white/15">
+                    <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-violet-500 via-indigo-600 to-purple-700 flex items-center justify-center shadow-inner">
                         <svg class="w-7 h-7 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path>
                         </svg>
                     </div>
-                    <span class="absolute -bottom-2 px-2.5 py-0.5 rounded-full bg-slate-900 border border-indigo-500/40 text-[9px] font-mono font-bold text-indigo-300 shadow whitespace-nowrap">
+                    <span class="absolute -bottom-2 px-2.5 py-0.5 rounded-full bg-slate-950 border border-violet-500/40 text-[9px] font-mono font-bold text-violet-300 shadow whitespace-nowrap">
                         V3 ENGINE
                     </span>
                 </div>
             </div>
         </div>
-        
-        <!-- Clean Hero Typography -->
-        <h1 class="animate-fade-up delay-1 text-3xl sm:text-5xl font-black tracking-tight mb-3 text-white leading-[1.12]">
+
+        <!-- Hero Headline -->
+        <h1 class="animate-fade-up delay-1 text-3xl sm:text-5xl font-extrabold tracking-tight mb-3 text-white leading-[1.12]">
             Privacy Without <br class="sm:hidden" />
-            <span class="bg-gradient-to-r from-indigo-300 via-purple-300 to-indigo-400 bg-clip-text text-transparent">Compromise.</span>
+            <span class="bg-gradient-to-r from-violet-300 via-indigo-300 to-purple-400 bg-clip-text text-transparent">Compromise.</span>
         </h1>
-        
+
         <p class="animate-fade-up delay-2 text-slate-400 text-xs sm:text-base leading-relaxed mb-6 max-w-lg font-medium px-2">
-            Zero internet required. Your passwords, cards, private photos, and documents secured locally by military-grade <span class="text-slate-200 font-semibold">AES-256 SQLite</span> encryption.
+            Zero internet required. Your passwords, cards, private photos, and documents secured locally with military-grade <span class="text-slate-200 font-semibold">AES-256 SQLite</span> encryption.
         </p>
-        
-        <!-- Dual Download Action Hub Card -->
-        <div class="animate-fade-up delay-3 w-full glass-card rounded-3xl p-3.5 sm:p-5 mb-6 text-left">
-            
-            <!-- Top Channel Label (Single Line on Mobile & Desktop) -->
-            <div class="flex items-center justify-between gap-2 mb-3 px-1">
-                <span class="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-400 whitespace-nowrap">Choose Download Server</span>
-                <span class="text-[10px] font-mono font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 rounded-full whitespace-nowrap">v3.0.0 Official APK</span>
+
+        <!-- Dual Download Action Hub Card (24px Radius) -->
+        <div class="animate-fade-up delay-3 w-full glass-card rounded-[24px] p-4 sm:p-5 mb-6 text-left">
+
+            <!-- Auto-Detected In-App Browser Notice (Hidden on normal Chrome/Safari) -->
+            <div id="inAppBanner" class="hidden mb-3.5 px-3.5 py-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-between gap-2">
+                <p class="text-[11px] font-semibold text-amber-200 leading-snug">In-app browser detected. Tap Chrome below if download doesn't start.</p>
+                <button onclick="openInChrome('GITHUB')" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-amber-500 text-slate-950 font-extrabold text-[10px] active:scale-95 transition">Open Chrome</button>
             </div>
 
-            <!-- Responsive Buttons Grid: Stacked on Mobile, Side-by-Side on Desktop -->
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 sm:gap-3">
-                
-                <!-- OPTION 1: GitHub Releases (Fast Direct 1-Tap Download) -->
-                <a href="https://github.com/sheikhtaj466-netizen/Safelocker-v3/releases/download/v3.0.0/Safelocker-v3.apk"
-                   download="Safelocker-v3.apk"
+            <!-- Top Channel Header -->
+            <div class="flex items-center justify-between gap-2 mb-3.5 px-0.5">
+                <span class="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-400 whitespace-nowrap">Choose Download Server</span>
+                <span class="text-[10px] font-mono font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 rounded-full whitespace-nowrap">v3.0.0 • 141 MB</span>
+            </div>
+
+            <!-- Download Buttons Grid -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+
+                <!-- OPTION 1: GitHub Releases (Direct Download) -->
+                <a id="githubDownloadBtn"
+                   href="https://github.com/sheikhtaj466-netizen/Safelocker-v3/releases/download/v3.0.0/Safelocker_v3.apk"
+                   download="Safelocker_v3.apk"
                    onclick="handleDownloadClick(event, 'GITHUB')"
-                   class="btn-shimmer group w-full flex items-center justify-between gap-2 bg-white text-slate-950 py-3.5 px-3.5 sm:px-4 rounded-2xl hover:bg-indigo-50 hover:scale-[1.01] transition-all duration-300 active:scale-[0.98] shadow-[0_0_25px_rgba(255,255,255,0.14)]">
-                    
+                   class="btn-shimmer group w-full flex items-center justify-between gap-2.5 bg-white text-slate-950 py-3.5 px-4 rounded-2xl hover:bg-violet-50 hover:scale-[1.01] transition-all duration-300 active:scale-[0.98] shadow-[0_0_28px_rgba(255,255,255,0.14)]">
+
                     <div class="flex items-center gap-3 min-w-0">
                         <div class="w-10 h-10 rounded-xl bg-slate-950 text-white flex items-center justify-center shadow-md shrink-0 group-hover:scale-105 transition-transform">
-                            <svg class="w-5 h-5 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <svg class="w-5 h-5 text-violet-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M13 10V3L4 14h7v7l9-11h-7z"></path>
                             </svg>
                         </div>
@@ -225,7 +236,7 @@
                                 <span class="font-extrabold text-[13.5px] sm:text-[15px] text-slate-950 whitespace-nowrap">Direct Download APK</span>
                                 <span class="text-[9px] font-mono font-extrabold uppercase px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-800 whitespace-nowrap">Fastest</span>
                             </div>
-                            <p class="text-[11px] font-medium text-slate-600 truncate">GitHub Releases • 1-Click Start</p>
+                            <p class="text-[11px] font-semibold text-slate-600 truncate">GitHub Releases • 1-Click Start</p>
                         </div>
                     </div>
 
@@ -234,25 +245,26 @@
                     </svg>
                 </a>
 
-                <!-- OPTION 2: Google Drive Public Mirror Link -->
-                <a href="https://drive.google.com/file/d/1npVznS-VEHAvbYP5yPJa0ylULhXFCChj/view?usp=drivesdk"
+                <!-- OPTION 2: Google Drive Public Mirror -->
+                <a id="driveDownloadBtn"
+                   href="https://drive.google.com/file/d/1AIiagZwezXu7sR9feRwt8aKKhSJvsArT/view?usp=drivesdk"
                    target="_blank"
                    rel="noopener noreferrer"
                    onclick="handleDownloadClick(event, 'DRIVE')"
-                   class="group w-full flex items-center justify-between gap-2 bg-slate-900/90 hover:bg-slate-800/90 text-white border border-indigo-500/30 hover:border-indigo-400/60 py-3.5 px-3.5 sm:px-4 rounded-2xl transition-all duration-300 active:scale-[0.98]">
-                    
+                   class="group w-full flex items-center justify-between gap-2.5 bg-slate-900/95 hover:bg-slate-800/95 text-white border border-violet-500/30 hover:border-violet-400/60 py-3.5 px-4 rounded-2xl transition-all duration-300 active:scale-[0.98]">
+
                     <div class="flex items-center gap-3 min-w-0">
-                        <div class="w-10 h-10 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                            <svg class="w-5 h-5 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <div class="w-10 h-10 rounded-xl bg-violet-500/15 border border-violet-500/30 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                            <svg class="w-5 h-5 text-violet-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z"></path>
                             </svg>
                         </div>
                         <div class="text-left min-w-0">
                             <div class="flex items-center gap-1.5 flex-wrap">
                                 <span class="font-bold text-[13.5px] sm:text-[15px] text-white whitespace-nowrap">Google Drive Mirror</span>
-                                <span class="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 whitespace-nowrap">Cloud</span>
+                                <span class="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 border border-violet-500/30 whitespace-nowrap">Backup</span>
                             </div>
-                            <p class="text-[11px] text-slate-400 truncate">Public Drive • Backup Server</p>
+                            <p class="text-[11px] text-slate-400 truncate">Cloud Drive • High Availability</p>
                         </div>
                     </div>
 
@@ -263,16 +275,16 @@
 
             </div>
 
-            <!-- Instagram / In-App Browser Helper Row -->
-            <div class="mt-2.5 flex items-center justify-between gap-2">
-                <button onclick="openInChrome('GITHUB')" class="flex-1 py-2.5 px-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.07] text-slate-300 hover:text-white font-semibold text-[11px] transition flex items-center justify-center gap-1.5 active:scale-95 whitespace-nowrap">
+            <!-- Helper Action Row -->
+            <div class="mt-3 flex items-center justify-between gap-2">
+                <button onclick="openInChrome('GITHUB')" class="flex-1 py-2.5 px-3 rounded-2xl bg-white/[0.03] hover:bg-white/[0.07] border border-slate-800 text-slate-300 hover:text-white font-semibold text-[11px] transition flex items-center justify-center gap-1.5 active:scale-95 whitespace-nowrap">
                     <svg class="w-3.5 h-3.5 text-emerald-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path>
                     </svg>
                     <span>Instagram? Open in Chrome</span>
                 </button>
-                <button onclick="openQrModal()" class="py-2.5 px-3.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.07] text-slate-300 hover:text-white font-semibold text-[11px] transition flex items-center justify-center gap-1.5 active:scale-95 whitespace-nowrap">
-                    <svg class="w-3.5 h-3.5 text-indigo-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <button onclick="openQrModal()" class="py-2.5 px-4 rounded-2xl bg-white/[0.03] hover:bg-white/[0.07] border border-slate-800 text-slate-300 hover:text-white font-semibold text-[11px] transition flex items-center justify-center gap-1.5 active:scale-95 whitespace-nowrap">
+                    <svg class="w-3.5 h-3.5 text-violet-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"></path>
                     </svg>
                     <span>QR Code</span>
@@ -280,19 +292,19 @@
             </div>
 
             <!-- Metadata Spec Bar -->
-            <div class="mt-3.5 pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-center gap-x-4 sm:gap-x-6 gap-y-1.5 text-[11px] text-slate-400 font-medium">
+            <div class="mt-3.5 pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-center gap-x-4 sm:gap-x-6 gap-y-1.5 text-[11px] text-slate-400 font-medium">
                 <div class="flex items-center gap-1.5">
                     <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-                    <span>Verified Safe</span>
+                    <span>Signed Official Build</span>
                 </div>
                 <div class="flex items-center gap-1.5">
-                    <svg class="w-3.5 h-3.5 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <svg class="w-3.5 h-3.5 text-violet-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"></path>
                     </svg>
                     <span>Android 8.0+</span>
                 </div>
                 <div class="flex items-center gap-1.5">
-                    <svg class="w-3.5 h-3.5 text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <svg class="w-3.5 h-3.5 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 5.636l-3.536 3.536m0 5.656l3.536 3.536M9.172 9.172L5.636 5.636m3.536 9.192l-3.536 3.536M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
                     </svg>
                     <span>Zero Telemetry</span>
@@ -300,12 +312,12 @@
             </div>
         </div>
 
-        <!-- Bento Grid: 2 Columns on Mobile, 3 Columns on Desktop -->
+        <!-- Bento Feature Grid (2 Columns Mobile / 3 Columns Desktop) -->
         <div class="animate-fade-up delay-4 grid grid-cols-2 md:grid-cols-3 gap-2.5 sm:gap-3.5 w-full text-left mb-6">
-            
+
             <!-- Feature 1 -->
-            <div class="glass-card glass-card-hover p-3.5 sm:p-4 rounded-2xl">
-                <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-indigo-500/15 border border-indigo-500/20 flex items-center justify-center mb-2.5 text-indigo-400">
+            <div class="glass-card glass-card-hover p-4 rounded-[20px]">
+                <div class="w-9 h-9 rounded-xl bg-indigo-500/15 border border-indigo-500/20 flex items-center justify-center mb-2.5 text-indigo-400">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4"></path>
                     </svg>
@@ -315,41 +327,41 @@
             </div>
 
             <!-- Feature 2 -->
-            <div class="glass-card glass-card-hover p-3.5 sm:p-4 rounded-2xl">
-                <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-purple-500/15 border border-purple-500/20 flex items-center justify-center mb-2.5 text-purple-400">
+            <div class="glass-card glass-card-hover p-4 rounded-[20px]">
+                <div class="w-9 h-9 rounded-xl bg-violet-500/15 border border-violet-500/20 flex items-center justify-center mb-2.5 text-violet-400">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 11c0 3.517-1.009 6.799-2.753 9.571m-3.44-2.04l.054-.09A13.916 13.916 0 008 11a4 4 0 118 0c0 1.017-.07 2.019-.203 3m-2.118 6.844A21.88 21.88 0 0015.171 17m3.839 1.132c.645-2.266.99-4.659.99-7.132A8 8 0 008 4.07M3 15.364c.64-1.319 1-2.8 1-4.364 0-1.457.39-2.823 1.07-4"></path>
                     </svg>
                 </div>
-                <h3 class="text-white font-bold text-xs sm:text-sm mb-1">Biometric & Scramble</h3>
-                <p class="text-slate-400 text-[11px] sm:text-xs leading-relaxed">Anti-spy scrambled keypad, Dual-Lock & Decoy PIN mode.</p>
+                <h3 class="text-white font-bold text-xs sm:text-sm mb-1">Biometric & Decoy</h3>
+                <p class="text-slate-400 text-[11px] sm:text-xs leading-relaxed">Anti-spy scrambled keypad, Dual-Lock & Fake PIN Decoy mode.</p>
             </div>
 
             <!-- Feature 3 -->
-            <div class="glass-card glass-card-hover p-3.5 sm:p-4 rounded-2xl">
-                <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/20 flex items-center justify-center mb-2.5 text-emerald-400">
+            <div class="glass-card glass-card-hover p-4 rounded-[20px]">
+                <div class="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/20 flex items-center justify-center mb-2.5 text-emerald-400">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path>
                     </svg>
                 </div>
-                <h3 class="text-white font-bold text-xs sm:text-sm mb-1">Encrypted Gallery</h3>
-                <p class="text-slate-400 text-[11px] sm:text-xs leading-relaxed">Lock private photos & documents with instant high-res zoom.</p>
+                <h3 class="text-white font-bold text-xs sm:text-sm mb-1">SafeGallery Vault</h3>
+                <p class="text-slate-400 text-[11px] sm:text-xs leading-relaxed">Lock private photos & documents with zero quality loss.</p>
             </div>
 
             <!-- Feature 4 -->
-            <div class="glass-card glass-card-hover p-3.5 sm:p-4 rounded-2xl">
-                <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-amber-500/15 border border-amber-500/20 flex items-center justify-center mb-2.5 text-amber-400">
+            <div class="glass-card glass-card-hover p-4 rounded-[20px]">
+                <div class="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/20 flex items-center justify-center mb-2.5 text-amber-400">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
                     </svg>
                 </div>
                 <h3 class="text-white font-bold text-xs sm:text-sm mb-1">Watermarked Audit PDF</h3>
-                <p class="text-slate-400 text-[11px] sm:text-xs leading-relaxed">Auto-cleaning 60-day logs with watermarked PDF reports.</p>
+                <p class="text-slate-400 text-[11px] sm:text-xs leading-relaxed">Auto-cleaning 60-day security logs with official PDF export.</p>
             </div>
 
             <!-- Feature 5 -->
-            <div class="glass-card glass-card-hover p-3.5 sm:p-4 rounded-2xl">
-                <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/20 flex items-center justify-center mb-2.5 text-cyan-400">
+            <div class="glass-card glass-card-hover p-4 rounded-[20px]">
+                <div class="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/20 flex items-center justify-center mb-2.5 text-cyan-400">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path>
                     </svg>
@@ -359,70 +371,77 @@
             </div>
 
             <!-- Feature 6 -->
-            <div class="glass-card glass-card-hover p-3.5 sm:p-4 rounded-2xl">
-                <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-rose-500/15 border border-rose-500/20 flex items-center justify-center mb-2.5 text-rose-400">
+            <div class="glass-card glass-card-hover p-4 rounded-[20px]">
+                <div class="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/20 flex items-center justify-center mb-2.5 text-rose-400">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4"></path>
                     </svg>
                 </div>
-                <h3 class="text-white font-bold text-xs sm:text-sm mb-1">.slbackup Vault Engine</h3>
-                <p class="text-slate-400 text-[11px] sm:text-xs leading-relaxed">1-file encrypted backup & restore with Secret PIN or Email OTP.</p>
+                <h3 class="text-white font-bold text-xs sm:text-sm mb-1">Streaming .slbackup</h3>
+                <p class="text-slate-400 text-[11px] sm:text-xs leading-relaxed">1-file encrypted backup & restore via Secret PIN or Email OTP.</p>
             </div>
 
         </div>
 
-        <!-- Quick 3-Step Installation Pill -->
-        <div class="animate-fade-up delay-5 w-full glass-card rounded-2xl p-3 px-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-400">
-            <span class="font-bold text-slate-300 uppercase tracking-wider text-[10px]">Quick Setup:</span>
-            <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-center text-[11px]">
-                <span class="px-2.5 py-1 rounded-lg bg-white/[0.04] text-slate-300 font-medium">1. Download APK</span>
-                <span class="text-slate-600">→</span>
-                <span class="px-2.5 py-1 rounded-lg bg-white/[0.04] text-slate-300 font-medium">2. Tap Install</span>
-                <span class="text-slate-600">→</span>
-                <span class="px-2.5 py-1 rounded-lg bg-white/[0.04] text-slate-300 font-medium">3. Set Master PIN</span>
+        <!-- Quick Installation Guide Card -->
+        <div class="animate-fade-up delay-5 w-full glass-card rounded-[24px] p-4 text-left">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <span class="font-extrabold text-slate-200 uppercase tracking-wider text-[10px]">Quick Install Guide</span>
+                <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap text-[11px]">
+                    <span class="px-2.5 py-1 rounded-xl bg-slate-800/80 border border-slate-700/60 text-slate-200 font-semibold">1. Download APK</span>
+                    <span class="text-slate-600">→</span>
+                    <span class="px-2.5 py-1 rounded-xl bg-slate-800/80 border border-slate-700/60 text-slate-200 font-semibold">2. Allow Install</span>
+                    <span class="text-slate-600">→</span>
+                    <span class="px-2.5 py-1 rounded-xl bg-slate-800/80 border border-slate-700/60 text-slate-200 font-semibold">3. Set Master PIN</span>
+                </div>
             </div>
+            <p class="text-[11px] text-slate-500 mt-2.5 leading-relaxed">
+                Tip: If Android prompts for permission, enable <span class="text-slate-300 font-semibold">"Allow from this source"</span> in browser settings to install SafeLocker safely.
+            </p>
         </div>
 
     </main>
 
-    <!-- Minimalist Luxury Footer -->
+    <!-- Minimalist Footer -->
     <footer class="w-full max-w-3xl mx-auto px-6 pb-8 pt-2 text-center animate-fade-up delay-5">
-        <div class="flex items-center justify-center gap-4 text-xs text-slate-500 font-medium">
-            <span>Architected by <a href="https://www.instagram.com/sheikhtaj__08" target="_blank" rel="noopener noreferrer" class="text-slate-300 hover:text-indigo-400 font-semibold transition">@sheikhtaj__08</a></span>
+        <div class="flex items-center justify-center flex-wrap gap-x-4 gap-y-1.5 text-xs text-slate-500 font-medium">
+            <span>Architected by <a href="https://www.instagram.com/sheikhtaj__08" target="_blank" rel="noopener noreferrer" class="text-slate-300 hover:text-violet-400 font-semibold transition">@sheikhtaj__08</a></span>
+            <span class="text-slate-700">•</span>
+            <a href="https://github.com/sheikhtaj466-netizen/Safelocker-v3/releases" target="_blank" rel="noopener noreferrer" class="text-slate-400 hover:text-white transition">Releases</a>
             <span class="text-slate-700">•</span>
             <a href="mailto:sheikhtaj3010@gmail.com?subject=SafeLocker%20v3.0%20Support" class="text-slate-400 hover:text-white transition">Support</a>
         </div>
         <p class="text-[11px] text-slate-600 mt-2">© 2026 SafeLocker Project. Built independently with zero trackers.</p>
     </footer>
 
-    <!-- Share & QR Code Glassmorphic Modal (With Dual Server Switcher) -->
-    <div id="qrModal" class="fixed inset-0 z-50 hidden items-center justify-center p-5 bg-black/75 backdrop-blur-md">
-        <div class="glass-card w-full max-w-xs rounded-3xl p-6 text-center relative border border-white/15 animate-fade-up">
-            <button onclick="closeQrModal()" class="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center text-slate-400 hover:text-white transition">
+    <!-- Share & QR Code Modal (28px Radius) -->
+    <div id="qrModal" class="fixed inset-0 z-50 hidden items-center justify-center p-5 bg-slate-950/80 backdrop-blur-md">
+        <div class="glass-card w-full max-w-xs rounded-[28px] p-6 text-center relative border border-slate-700/60 animate-fade-up">
+            <button onclick="closeQrModal()" aria-label="Close modal" class="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-800/80 hover:bg-slate-700 flex items-center justify-center text-slate-400 hover:text-white transition">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
                 </svg>
             </button>
 
             <h3 class="text-lg font-extrabold text-white mb-1">Scan or Share APK</h3>
-            <p class="text-xs text-slate-400 mb-4">Choose your preferred server to scan or copy link.</p>
+            <p class="text-xs text-slate-400 mb-4">Switch download server to scan QR or copy link.</p>
 
-            <!-- Server Switcher Tabs inside Modal -->
-            <div class="grid grid-cols-2 gap-1.5 bg-slate-900/90 p-1 rounded-xl border border-white/[0.07] mb-4">
-                <button id="tabGithub" onclick="switchQrSource('GITHUB')" class="py-2 px-2 rounded-lg text-[11px] font-bold transition bg-indigo-600 text-white">
+            <!-- Server Switcher Tabs -->
+            <div class="grid grid-cols-2 gap-1.5 bg-slate-950/80 p-1 rounded-2xl border border-slate-800 mb-4">
+                <button id="tabGithub" onclick="switchQrSource('GITHUB')" class="py-2 px-2 rounded-xl text-[11px] font-bold transition bg-violet-600 text-white">
                     ⚡ GitHub Direct
                 </button>
-                <button id="tabDrive" onclick="switchQrSource('DRIVE')" class="py-2 px-2 rounded-lg text-[11px] font-bold transition text-slate-400 hover:text-white">
+                <button id="tabDrive" onclick="switchQrSource('DRIVE')" class="py-2 px-2 rounded-xl text-[11px] font-bold transition text-slate-400 hover:text-white">
                     ☁️ Google Drive
                 </button>
             </div>
 
             <!-- Dynamic QR Code Container -->
             <div class="bg-white p-3.5 rounded-2xl inline-block mb-4 shadow-lg">
-                <img id="qrImage" src="https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=https%3A%2F%2Fgithub.com%2Fsheikhtaj466-netizen%2FSafelocker-v3%2Freleases%2Fdownload%2Fv3.0.0%2FSafelocker-v3.apk" alt="SafeLocker APK QR Code" class="w-40 h-40 rounded-lg" />
+                <img id="qrImage" src="" alt="SafeLocker v3.0 APK QR Code" class="w-40 h-40 rounded-lg bg-slate-100" />
             </div>
 
-            <button onclick="copySelectedLink()" id="copyBtn" class="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs transition active:scale-95 flex items-center justify-center gap-2">
+            <button onclick="copySelectedLink()" id="copyBtn" class="w-full py-3.5 px-4 rounded-2xl bg-violet-600 hover:bg-violet-500 text-white font-bold text-xs transition active:scale-95 flex items-center justify-center gap-2">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path>
                 </svg>
@@ -432,17 +451,18 @@
     </div>
 
     <!-- Floating Download Toast -->
-    <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 translate-y-4 transition-all duration-300 bg-slate-900/95 border border-emerald-500/30 text-white px-4 py-2.5 rounded-full shadow-2xl flex items-center gap-2.5 text-xs font-semibold whitespace-nowrap">
-        <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
-        <span id="toastText">Starting SafeLocker v3.0 download...</span>
+    <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 translate-y-4 transition-all duration-300 bg-slate-900/95 border border-emerald-500/30 text-white px-4 py-2.5 rounded-2xl shadow-2xl flex items-center gap-2.5 text-xs font-semibold max-w-[92vw]">
+        <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping shrink-0"></span>
+        <span id="toastText" class="truncate">Starting SafeLocker v3.0 download...</span>
     </div>
 
     <script>
-        // Official Dual Download Links
-        const GITHUB_RELEASE_LINK = 'https://github.com/sheikhtaj466-netizen/Safelocker-v3/releases/download/v3.0.0/Safelocker-v3.apk';
-        const GOOGLE_DRIVE_LINK = 'https://drive.google.com/file/d/1npVznS-VEHAvbYP5yPJa0ylULhXFCChj/view?usp=drivesdk';
+        // Single Source of Truth — Verified Official Links
+        const GITHUB_RELEASE_LINK = 'https://github.com/sheikhtaj466-netizen/Safelocker-v3/releases/download/v3.0.0/Safelocker_v3.apk';
+        const GOOGLE_DRIVE_LINK = 'https://drive.google.com/file/d/1AIiagZwezXu7sR9feRwt8aKKhSJvsArT/view?usp=drivesdk';
 
         let activeQrSource = 'GITHUB';
+        let toastTimer = null;
 
         const modal = document.getElementById('qrModal');
         const toast = document.getElementById('toast');
@@ -451,41 +471,56 @@
         const tabGithub = document.getElementById('tabGithub');
         const tabDrive = document.getElementById('tabDrive');
         const copyBtnText = document.getElementById('copyBtnText');
+        const inAppBanner = document.getElementById('inAppBanner');
 
         const ua = navigator.userAgent || navigator.vendor || window.opera;
-        const isInApp = /Instagram|FBAN|FBAV/i.test(ua);
+        const isInApp = /Instagram|FBAN|FBAV|Line|Snapchat/i.test(ua);
+
+        // Initialize links & QR on load so they never go out of sync
+        (function initPortal() {
+            document.getElementById('githubDownloadBtn').href = GITHUB_RELEASE_LINK;
+            document.getElementById('driveDownloadBtn').href = GOOGLE_DRIVE_LINK;
+            switchQrSource('GITHUB');
+
+            if (isInApp && /Android/i.test(ua)) {
+                inAppBanner.classList.remove('hidden');
+            }
+        })();
 
         function openQrModal() {
             modal.classList.remove('hidden');
             modal.classList.add('flex');
+            document.body.style.overflow = 'hidden';
         }
 
         function closeQrModal() {
             modal.classList.add('hidden');
             modal.classList.remove('flex');
+            document.body.style.overflow = '';
         }
 
         function switchQrSource(source) {
             activeQrSource = source;
             const targetUrl = source === 'GITHUB' ? GITHUB_RELEASE_LINK : GOOGLE_DRIVE_LINK;
-            qrImage.src = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(targetUrl)}`;
+            qrImage.src = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&margin=6&data=${encodeURIComponent(targetUrl)}`;
 
             if (source === 'GITHUB') {
-                tabGithub.className = 'py-2 px-2 rounded-lg text-[11px] font-bold transition bg-indigo-600 text-white';
-                tabDrive.className = 'py-2 px-2 rounded-lg text-[11px] font-bold transition text-slate-400 hover:text-white';
+                tabGithub.className = 'py-2 px-2 rounded-xl text-[11px] font-bold transition bg-violet-600 text-white';
+                tabDrive.className = 'py-2 px-2 rounded-xl text-[11px] font-bold transition text-slate-400 hover:text-white';
                 copyBtnText.textContent = 'Copy Direct APK Link';
             } else {
-                tabDrive.className = 'py-2 px-2 rounded-lg text-[11px] font-bold transition bg-indigo-600 text-white';
-                tabGithub.className = 'py-2 px-2 rounded-lg text-[11px] font-bold transition text-slate-400 hover:text-white';
+                tabDrive.className = 'py-2 px-2 rounded-xl text-[11px] font-bold transition bg-violet-600 text-white';
+                tabGithub.className = 'py-2 px-2 rounded-xl text-[11px] font-bold transition text-slate-400 hover:text-white';
                 copyBtnText.textContent = 'Copy Google Drive Link';
             }
         }
 
         function showToast(msg) {
+            if (toastTimer) clearTimeout(toastTimer);
             toastText.textContent = msg;
             toast.classList.remove('opacity-0', 'translate-y-4');
             toast.classList.add('opacity-100', 'translate-y-0');
-            setTimeout(() => {
+            toastTimer = setTimeout(() => {
                 toast.classList.add('opacity-0', 'translate-y-4');
                 toast.classList.remove('opacity-100', 'translate-y-0');
             }, 3000);
@@ -493,12 +528,12 @@
 
         function handleDownloadClick(e, source) {
             if (source === 'GITHUB') {
-                showToast('Downloading SafeLocker-v3.apk (Direct)...');
+                showToast('Downloading Safelocker_v3.apk (Direct)...');
             } else {
-                showToast('Opening Google Drive Public Mirror...');
+                showToast('Opening Google Drive Backup Mirror...');
             }
 
-            // If user clicks inside Instagram Android browser, pop open Chrome so download never fails
+            // Force Chrome outside Instagram/FB Android in-app browsers
             if (isInApp && /Android/i.test(ua)) {
                 e.preventDefault();
                 openInChrome(source);
@@ -512,24 +547,49 @@
                 const cleanUrl = targetUrl.replace(/^https?:\/\//, '');
                 window.location.href = `intent://${cleanUrl}#Intent;scheme=https;package=com.android.chrome;end`;
             } else {
-                window.open(targetUrl, '_blank');
+                window.open(targetUrl, '_blank', 'noopener,noreferrer');
             }
         }
 
         function copySelectedLink() {
             const linkToCopy = activeQrSource === 'GITHUB' ? GITHUB_RELEASE_LINK : GOOGLE_DRIVE_LINK;
-            navigator.clipboard.writeText(linkToCopy).then(() => {
+            const onCopied = () => {
                 copyBtnText.textContent = '✓ Copied to Clipboard!';
                 showToast(activeQrSource === 'GITHUB' ? 'Direct APK link copied!' : 'Google Drive link copied!');
                 setTimeout(() => {
                     copyBtnText.textContent = activeQrSource === 'GITHUB' ? 'Copy Direct APK Link' : 'Copy Google Drive Link';
                 }, 2000);
-            });
+            };
+
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(linkToCopy).then(onCopied).catch(() => fallbackCopy(linkToCopy, onCopied));
+            } else {
+                fallbackCopy(linkToCopy, onCopied);
+            }
         }
 
-        // Close modal when clicking outside card
+        function fallbackCopy(text, callback) {
+            const temp = document.createElement('textarea');
+            temp.value = text;
+            temp.style.position = 'fixed';
+            temp.style.opacity = '0';
+            document.body.appendChild(temp);
+            temp.select();
+            try {
+                document.execCommand('copy');
+                callback();
+            } catch (e) {
+                showToast('Copy failed. Please copy from address bar.');
+            }
+            document.body.removeChild(temp);
+        }
+
+        // Close modal on outside click or Escape key
         modal.addEventListener('click', (e) => {
             if (e.target === modal) closeQrModal();
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && !modal.classList.contains('hidden')) closeQrModal();
         });
     </script>
 </body>
