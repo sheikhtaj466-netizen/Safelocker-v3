@@ -33,8 +33,9 @@ if (!__DEV__) {
   console.info = () => {};
 }
 
-// 🚀 FIX: Global variable define kiya taki app crash na ho
+// 🚀 FIX: Global variables define kiye taki app crash ya auto-lock conflict na ho
 global.ignoreBackgroundLock = false;
+global.isSystemAutoLock = false;
 
 export const navigationRef = createNavigationContainerRef();
 
@@ -156,6 +157,7 @@ export default function App() {
         };
 
         const forceLock = () => {
+           global.isSystemAutoLock = true;
            setIsForceLocked(true);
            // 🛡️ Lock hote hi Vault Key aur decrypted filenames dono RAM se clear honge
            clearActiveVaultKey();
@@ -170,7 +172,10 @@ export default function App() {
            } catch (error) {
              console.log("Navigation error bach gaya!");
            }
-           setTimeout(() => setIsForceLocked(false), 400);
+           setTimeout(() => {
+             setIsForceLocked(false);
+             global.isSystemAutoLock = false;
+           }, 500);
         };
 
         if (!global.ignoreBackgroundLock && global.activeFlow !== 'IMPORT_FLOW') {

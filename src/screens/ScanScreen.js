@@ -1,8 +1,8 @@
 // File: src/screens/ScanScreen.js
 import React, { useState, useCallback, useContext, useEffect, useRef, useMemo } from 'react';
 import { 
-  View, Text, StyleSheet, TextInput, TouchableOpacity, 
-  FlatList, Platform, Modal, Animated, Easing, ActivityIndicator, SafeAreaView, Dimensions, PanResponder, ScrollView, Image, TouchableWithoutFeedback, KeyboardAvoidingView
+  View, Text, StyleSheet, TextInput, TouchableOpacity, AppState, Keyboard, BackHandler,
+  FlatList, Platform, Modal, Animated, Easing, ActivityIndicator, Dimensions, PanResponder, ScrollView, Image, KeyboardAvoidingView
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
@@ -19,7 +19,6 @@ import * as MediaLibrary from 'expo-media-library';
 import * as ImageManipulator from 'expo-image-manipulator';
 
 import { ThemeContext } from '../ThemeContext';
-import PremiumZoomViewer from '../components/PremiumZoomViewer'; 
 import SelectableCard from '../components/SelectableCard'; 
 import { logActivity, getSessionMode } from '../utils/storage';
 
@@ -31,7 +30,6 @@ const ROW_HEIGHT = PHOTO_ITEM_WIDTH * 1.2 + COLUMN_GAP;
 
 const GALLERY_PHOTOS_KEY = 'SAFEGALLERY_PHOTOS';
 const COLLECTIONS_KEY = 'SAFEGALLERY_COLLECTIONS';
-const SEARCH_HISTORY_KEY = 'SAFEGALLERY_SEARCH_HISTORY';
 
 // 🚀 NEW: FlatList ko animated banane ke liye
 const AnimatedFlatList = Animated.createAnimatedComponent(FlatList);
@@ -105,15 +103,17 @@ const SmoothGalleryZoomItem = React.memo(({ uri, isActive, onToggleUi, onDismiss
     }
   }, [isActive, uri]);
 
-  // 🚀 FIX: App close/background hone par 2x sticky zoom turant 1x par reset ho jayega
+  // 🚀 FIX: App close/background hone par sticky zoom reset + unmount timer cleanup
   useEffect(() => {
-    const { AppState } = require('react-native');
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState !== 'active' && scaleRef.current > 1) {
         resetZoomInstant();
       }
     });
-    return () => sub.remove();
+    return () => {
+      sub.remove();
+      if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+    };
   }, [resetZoomInstant]);
 
   // 🚀 FIX: Sirf naye button click par zoom hoga, purana sticky command ignore karega
@@ -355,7 +355,6 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
   const [activeTab, setActiveTab] = useState('All');
   const [photos, setPhotos] = useState([]);
   const [collections, setCollections] = useState([]); 
-  const [searchHistory, setSearchHistory] = useState([]);
   const [isDecoyMode, setIsDecoyMode] = useState(false); 
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchActive, setIsSearchActive] = useState(false);
@@ -400,9 +399,11 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
   const selectedPhotosRef = useRef([]); 
   const isSelectionMode = selectedPhotos.length > 0;
   
-  // 🚀 NEW: Smart Direction-based Header Logic
+  // 🚀 Smart Direction-based Header Logic (Zero Frame-Spam)
   const scrollYNum = useRef(0);
   const lastScrollY = useRef(0);
+  const isHeaderHiddenRef = useRef(false);
+  const toastTimerRef = useRef(null);
   const hapticTickCounter = useRef(0);
   const fabMenuAnim = useRef(new Animated.Value(0)).current;
   const viewerFlatListRef = useRef(null);
@@ -413,6 +414,18 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
 
   const HEADER_HEIGHT = 160 + (insets.top || 40); 
   const headerTranslateY = useRef(new Animated.Value(0)).current;
+
+  const showHeaderSmooth = useCallback(() => {
+    if (!isHeaderHiddenRef.current) return;
+    isHeaderHiddenRef.current = false;
+    Animated.timing(headerTranslateY, { toValue: 0, duration: 200, useNativeDriver: true }).start();
+  }, [headerTranslateY]);
+
+  const hideHeaderSmooth = useCallback(() => {
+    if (isHeaderHiddenRef.current) return;
+    isHeaderHiddenRef.current = true;
+    Animated.timing(headerTranslateY, { toValue: -HEADER_HEIGHT, duration: 220, useNativeDriver: true }).start();
+  }, [headerTranslateY, HEADER_HEIGHT]);
 
   // 🚀 FIX: Jab search par click hoga, toh header hamesha upar lock ho jayega aur gayab nahi hoga
   useEffect(() => {
@@ -473,7 +486,7 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
   }, [tabsData, activeTab]);
 
   const displayPhotos = useMemo(() => {
-    let result = filteredBySearchPhotos;
+    let result = [...filteredBySearchPhotos];
     if (activeTab === 'Favorites') {
       result = result.filter(p => p.isFavorite);
     } else if (activeTab !== 'All') {
@@ -497,6 +510,7 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
   useEffect(() => { displayPhotosRef.current = displayPhotos; }, [displayPhotos]);
 
   const showSmartToast = (message, icon = 'check-circle', type = 'success') => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTranslateY.setValue(100);
     toastOpacity.setValue(0);
     
@@ -508,24 +522,35 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
       Animated.timing(toastOpacity, { toValue: 1, duration: 200, useNativeDriver: true })
     ]).start();
     
-    setTimeout(() => {
+    toastTimerRef.current = setTimeout(() => {
       Animated.parallel([
-        Animated.timing(toastTranslateY, { toValue: 100, duration: 300, useNativeDriver: true }),
-        Animated.timing(toastOpacity, { toValue: 0, duration: 250, useNativeDriver: true })
+        Animated.timing(toastTranslateY, { toValue: 100, duration: 280, useNativeDriver: true }),
+        Animated.timing(toastOpacity, { toValue: 0, duration: 220, useNativeDriver: true })
       ]).start(() => setToastData(prev => ({ ...prev, visible: false })));
-    }, 2000); 
+    }, 2200); 
   };
+
+  useEffect(() => {
+    return () => { if (toastTimerRef.current) clearTimeout(toastTimerRef.current); };
+  }, []);
 
   const loadGalleryData = async () => { 
      const mode = await getSessionMode();
      const decoyStatus = mode === 'LIMITED' || global.isDecoyMode;
      setIsDecoyMode(decoyStatus);
-     if (decoyStatus) return;
+     if (decoyStatus) {
+       // 🛡️ SECURITY FIX: Decoy Mode me real photos/folders RAM se turant clear honge
+       setPhotos([]);
+       setCollections([]);
+       setSelectedPhotos([]);
+       setViewerVisible(false);
+       return;
+     }
      try { 
        const pData = await AsyncStorage.getItem(GALLERY_PHOTOS_KEY); 
        const cData = await AsyncStorage.getItem(COLLECTIONS_KEY); 
-       if (pData) setPhotos(JSON.parse(pData)); 
-       if (cData) setCollections(JSON.parse(cData)); 
+       setPhotos(pData ? JSON.parse(pData) : []); 
+       setCollections(cData ? JSON.parse(cData) : []); 
      } catch(e) {} 
   };
   
@@ -542,13 +567,32 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
       setSearchQuery('');
       setActiveTab('All');
       setIsSearchActive(false);
+      showHeaderSmooth();
 
-      const enableProtection = async () => { if(isActive) await ScreenCapture.preventScreenCaptureAsync(); };
+      const enableProtection = async () => { if (isActive) await ScreenCapture.preventScreenCaptureAsync(); };
       enableProtection(); 
       loadGalleryData(); 
-      return () => { isActive = false; ScreenCapture.allowScreenCaptureAsync(); };
-    }, [])
+      return () => {
+        isActive = false;
+        setSelectedPhotos([]);
+        setIsFabMenuOpen(false);
+        fabMenuAnim.setValue(0);
+        ScreenCapture.allowScreenCaptureAsync();
+      };
+    }, [showHeaderSmooth])
   );
+
+  // 🛡️ Hardware Back closes FAB Menu / Selection Mode cleanly instead of exiting
+  useEffect(() => {
+    const onBackPress = () => {
+      if (isFabMenuOpen) { toggleFabMenu(); return true; }
+      if (isSelectionMode) { clearSelection(); return true; }
+      if (searchQuery.trim() !== '') { setSearchQuery(''); setActiveTab('All'); setIsSearchActive(false); return true; }
+      return false;
+    };
+    const sub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
+    return () => sub.remove();
+  }, [isFabMenuOpen, isSelectionMode, searchQuery]);
 
   const toggleFabMenu = () => {
     if (isDecoyMode) return; 
@@ -596,21 +640,37 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
   const clearSelection = () => setSelectedPhotos([]);
   const handleSelectAll = () => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); if (selectedPhotos.length === displayPhotos.length) clearSelection(); else setSelectedPhotos(displayPhotos.map(p => p.id)); };
 
+  const isReservedOrDuplicateFolder = (rawTitle, excludeId = null) => {
+    const clean = rawTitle.trim().toLowerCase();
+    if (!clean) return 'Please enter a folder name';
+    if (['all', 'all photos', 'favorites'].includes(clean)) return 'This folder name is reserved';
+    if (collections.some(c => c.id !== excludeId && c.title.trim().toLowerCase() === clean)) {
+      return 'A folder with this name already exists';
+    }
+    return null;
+  };
+
   const handleCreateCollection = async () => {
-    if (isDecoyMode || !newColName.trim()) return;
+    if (isDecoyMode) return;
+    const validationErr = isReservedOrDuplicateFolder(newColName);
+    if (validationErr) return showSmartToast(validationErr, 'alert-circle', 'error');
+
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     const newCol = { id: `col_${Date.now()}`, title: newColName.trim(), color: sgAccent, createdAt: new Date().toISOString() };
     const updatedCollections = [...collections, newCol];
     await saveGalleryData(null, updatedCollections);
     setShowCreateCollection(false); setNewColName(''); 
     await logActivity('Gallery', 'FOLDER_CREATED', `Created new gallery folder "${newCol.title}".`, 'WORKFLOW');
-    showSmartToast('Folder Created Successfully', 'folder-plus');
+    showSmartToast('Folder Created', 'folder-plus');
     if (importStep === 'REVIEW' && importQueue.length > 0) updateQueueItem(reviewIndex, 'collectionId', newCol.id);
     else setActiveTab(newCol.title);
   };
 
   const executeRenameFolder = async () => {
-    if (!renameColName.trim() || !selectedCollection) return;
+    if (!selectedCollection) return;
+    const validationErr = isReservedOrDuplicateFolder(renameColName, selectedCollection.id);
+    if (validationErr) return showSmartToast(validationErr, 'alert-circle', 'error');
+
     const newTitle = renameColName.trim();
     const updatedCollections = collections.map(c => c.id === selectedCollection.id ? { ...c, title: newTitle } : c);
     await saveGalleryData(null, updatedCollections);
@@ -633,8 +693,12 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
   const triggerSmartAction = async (type) => {
     if (isDecoyMode) return; 
     const isBulk = selectedPhotos.length > 0;
-    const activePhoto = viewerVisible ? currentPhoto : displayPhotos.find(p => p.id === selectedPhotos[0]);
-    setShowActionSheet(false); 
+    const activePhoto = viewerVisible
+      ? (displayPhotos[viewerIndex] || currentPhoto)
+      : displayPhotos.find(p => p.id === selectedPhotos[0]);
+    setShowActionSheet(false);
+
+    if (!isBulk && !activePhoto) return;
     
     if (type === 'share' && isBulk && selectedPhotos.length > 1) {
        setSmartModal({
@@ -648,16 +712,17 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
     
     if (type === 'favorite') {
       const updatedPhotos = photos.map(p => (isBulk ? selectedPhotos.includes(p.id) : p.id === activePhoto.id) ? { ...p, isFavorite: !p.isFavorite } : p);
-      if (!isBulk && viewerVisible) setCurrentPhoto({ ...currentPhoto, isFavorite: !currentPhoto.isFavorite });
+      if (!isBulk && viewerVisible) setCurrentPhoto({ ...activePhoto, isFavorite: !activePhoto.isFavorite });
       saveGalleryData(updatedPhotos, null);
       if (isBulk) clearSelection();
-      showSmartToast(isBulk ? 'Favorites Updated' : 'Favorite Toggled', 'star'); return;
+      showSmartToast(isBulk ? 'Favorites Updated' : (activePhoto.isFavorite ? 'Removed from Favorites' : 'Added to Favorites'), 'star');
+      return;
     }
     
     setSmartModal({
       visible: true, type: type, isBulk: isBulk,
-      title: type === 'move' ? 'Move to Folder' : type === 'delete' ? 'Delete Photo' : type === 'share' ? 'Share Photo' : '',
-      message: type === 'delete' ? 'Permanently delete this?' : type === 'share' ? 'Share this private photo?' : '',
+      title: type === 'move' ? 'Move to Folder' : type === 'delete' ? (isBulk ? `Delete ${selectedPhotos.length} Photos` : 'Delete Photo') : type === 'share' ? 'Share Photo' : '',
+      message: type === 'delete' ? `Permanently erase ${isBulk ? `${selectedPhotos.length} selected photos` : 'this photo'} from SafeGallery?` : type === 'share' ? 'Share a temporary unencrypted copy of this private photo?' : '',
       payload: isBulk ? selectedPhotos : [activePhoto.id]
     });
   };
@@ -707,19 +772,20 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
         if (photo && await Sharing.isAvailableAsync()) {
             const ext = photo.uri.split('.').pop().toLowerCase();
             const validExt = ['jpg', 'jpeg', 'png', 'webp'].includes(ext) ? ext : 'jpg';
-            const tempUri = FileSystem.cacheDirectory + 'Share_Photo_' + Date.now() + '.' + validExt;
+const tempUri = FileSystem.cacheDirectory + 'share_temp_Photo_' + Date.now() + '.' + validExt;
 
-            await FileSystem.copyAsync({ from: photo.uri, to: tempUri });
+await FileSystem.copyAsync({ from: photo.uri, to: tempUri });
+await logActivity('Gallery', 'PHOTO_SHARED', `Shared photo "${photo.currentName || 'Image'}" externally.`, 'IMPORTANT');
 
-            await Sharing.shareAsync(tempUri, {
-                mimeType: `image/${validExt}`,
-                dialogTitle: 'Share Photo Securely'
-            });
+await Sharing.shareAsync(tempUri, {
+    mimeType: `image/${validExt}`,
+    dialogTitle: 'Share Photo Securely'
+});
 
-            setTimeout(async () => {
-               await FileSystem.deleteAsync(tempUri, { idempotent: true });
-               global.ignoreBackgroundLock = false;
-            }, 1500);
+setTimeout(async () => {
+   await FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => {});
+   global.ignoreBackgroundLock = false;
+}, 1500);
         }
         if (isBulk) clearSelection();
       } catch (err) {
@@ -743,8 +809,36 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
     showSmartToast(`Moved successfully ✅`, 'folder');
   };
 
-  const startImportFlow = async () => {
-    if (isDecoyMode) return; toggleFabMenu(); 
+  const prepareImportQueue = (assets) => {
+    const selectedCol = collections.find(c => c.title === activeTab);
+    const targetColId = selectedCol ? selectedCol.id : null;
+    const nowTs = Date.now();
+    const queue = assets.map((asset, i) => {
+      const rawExt = (asset.uri || '').split('.').pop()?.toLowerCase() || 'jpg';
+      const ext = ['jpg', 'jpeg', 'png', 'webp', 'heic'].includes(rawExt) ? rawExt : 'jpg';
+      const origName = asset.fileName || `IMG_${nowTs}_${i}.${ext}`;
+      return {
+        uri: asset.uri,
+        fileSize: asset.fileSize || 0,
+        width: asset.width || 0,
+        height: asset.height || 0,
+        ext,
+        originalName: origName,
+        currentName: origName,
+        collectionId: targetColId,
+        isFavorite: false
+      };
+    });
+    setReviewIndex(0);
+    setReviewPreviewVisible(false);
+    setImportQueue(queue);
+    setImportStep('CHOOSE_MODE');
+    setImportModalVisible(true);
+  };
+
+  const startImportFlow = async (fromFab = true) => {
+    if (isDecoyMode) return;
+    if (fromFab && isFabMenuOpen) toggleFabMenu();
     setTimeout(async () => {
       try {
         global.ignoreBackgroundLock = true;
@@ -758,43 +852,59 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
         setTimeout(() => { global.ignoreBackgroundLock = false; }, 1500);
 
         if (!result.canceled && result.assets && result.assets.length > 0) {
-          const selectedCol = collections.find(c => c.title === activeTab);
-          const targetColId = selectedCol ? selectedCol.id : null;
-          const nowTs = Date.now();
-          const queue = result.assets.map((asset, i) => {
-            const rawExt = (asset.uri || '').split('.').pop()?.toLowerCase() || 'jpg';
-            const ext = ['jpg', 'jpeg', 'png', 'webp', 'heic'].includes(rawExt) ? rawExt : 'jpg';
-            const origName = asset.fileName || `IMG_${nowTs}_${i}.${ext}`;
-            return {
-              uri: asset.uri,
-              fileSize: asset.fileSize || 0,
-              width: asset.width || 0,
-              height: asset.height || 0,
-              ext,
-              originalName: origName,
-              currentName: origName,
-              collectionId: targetColId,
-              isFavorite: false
-            };
-          });
-          // 🚀 CRASH FIX: Har baar reviewIndex ko 0 par reset karo taaki out-of-bounds crash kabhi na ho
-          setReviewIndex(0);
-          setReviewPreviewVisible(false);
-          setImportQueue(queue);
-          setImportStep('CHOOSE_MODE');
-          setImportModalVisible(true);
+          prepareImportQueue(result.assets);
         }
       } catch (err) { 
         global.ignoreBackgroundLock = false; 
-        showSmartToast(`Error Opening Gallery`, 'alert-triangle', 'error'); 
+        showSmartToast('Error opening gallery', 'alert-triangle', 'error'); 
       }
-    }, 300);
+    }, fromFab ? 260 : 50);
+  };
+
+  // 📸 NEW: Direct Secure Camera Capture (Public phone gallery me save hue bina seedha SafeGallery me)
+  const startCameraCapture = async (fromFab = true) => {
+    if (isDecoyMode) return;
+    if (fromFab && isFabMenuOpen) toggleFabMenu();
+    setTimeout(async () => {
+      try {
+        global.ignoreBackgroundLock = true;
+        const { status } = await ImagePicker.requestCameraPermissionsAsync();
+        if (status !== 'granted') {
+          setTimeout(() => { global.ignoreBackgroundLock = false; }, 1200);
+          return showSmartToast('Camera permission required', 'alert-triangle', 'error');
+        }
+
+        const result = await ImagePicker.launchCameraAsync({ quality: 1, base64: false });
+        setTimeout(() => { global.ignoreBackgroundLock = false; }, 1500);
+
+        if (!result.canceled && result.assets && result.assets.length > 0) {
+          prepareImportQueue(result.assets);
+        }
+      } catch (err) {
+        global.ignoreBackgroundLock = false;
+        showSmartToast('Could not open camera', 'alert-triangle', 'error');
+      }
+    }, fromFab ? 260 : 50);
+  };
+
+  const removeQueueItem = (idxToRemove) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    const updated = importQueue.filter((_, idx) => idx !== idxToRemove);
+    if (updated.length === 0) {
+      setReviewPreviewVisible(false);
+      setImportModalVisible(false);
+      setImportStep('IDLE');
+      setImportQueue([]);
+      setReviewIndex(0);
+      return;
+    }
+    setImportQueue(updated);
+    setReviewIndex(prev => Math.min(prev, updated.length - 1));
   };
 
   const processImport = async () => {
     try {
-      // 🚀 CRASH FIX: Keyboard dismiss karo taaki Review screen hatne par Android UI crash na ho
-      if (typeof Keyboard !== 'undefined' && Keyboard.dismiss) Keyboard.dismiss();
+      Keyboard.dismiss();
       setReviewPreviewVisible(false);
       setImportStep('ENCRYPTING');
       await new Promise(resolve => setTimeout(resolve, 120));
@@ -808,7 +918,6 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
 
         const cleanInputName = (item.currentName || '').trim();
         let finalName = cleanInputName === '' ? item.originalName : cleanInputName;
-        // Agar user ne rename karte waqt .png/.jpg nahi lagaya toh automatically original extension jod do
         if (item.ext && !finalName.toLowerCase().endsWith(`.${item.ext}`)) {
           finalName = `${finalName}.${item.ext}`;
         }
@@ -823,7 +932,14 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
           await FileSystem.writeAsStringAsync(newUri, base64, { encoding: 'base64' });
         }
 
-        // 🚀 OOM CRASH FIX: ImagePicker ki temporary cache file ko turant delete karo taaki RAM bhari na rahe
+        let actualSize = item.fileSize || 0;
+        if (!actualSize) {
+          try {
+            const fInfo = await FileSystem.getInfoAsync(newUri);
+            if (fInfo?.exists && fInfo?.size) actualSize = fInfo.size;
+          } catch (e) {}
+        }
+
         try {
           if (item.uri.includes('Cache') || item.uri.includes('cache')) {
             await FileSystem.deleteAsync(item.uri, { idempotent: true });
@@ -840,7 +956,7 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
           modifiedAt: new Date().toISOString(),
           originalName: item.originalName,
           currentName: finalName,
-          size: item.fileSize || 0,
+          size: actualSize,
           width: item.width || 0,
           height: item.height || 0,
           mimeType: `image/${item.ext || 'jpg'}`
@@ -922,12 +1038,18 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
         [{ rotate: 90 }],
         { compress: 0.96, format: ImageManipulator.SaveFormat.JPEG }
       );
-      const ext = activePhoto.uri.split('.').pop() || 'jpg';
-      const newUri = `${FileSystem.documentDirectory}safelocker_rot_${Date.now()}.${ext}`;
+      const newUri = `${FileSystem.documentDirectory}safelocker_rot_${Date.now()}.jpg`;
       await FileSystem.copyAsync({ from: rotated.uri, to: newUri });
-      try { await FileSystem.deleteAsync(activePhoto.uri, { idempotent: true }); } catch (e) {}
+      await FileSystem.deleteAsync(rotated.uri, { idempotent: true }).catch(() => {});
+      await FileSystem.deleteAsync(activePhoto.uri, { idempotent: true }).catch(() => {});
 
-      const updatedPhoto = { ...activePhoto, uri: newUri, width: rotated.width, height: rotated.height, modifiedAt: new Date().toISOString() };
+      let newSize = activePhoto.size || 0;
+      try {
+        const info = await FileSystem.getInfoAsync(newUri);
+        if (info?.exists && info?.size) newSize = info.size;
+      } catch (e) {}
+
+      const updatedPhoto = { ...activePhoto, uri: newUri, size: newSize, width: rotated.width, height: rotated.height, modifiedAt: new Date().toISOString() };
       const updatedList = photos.map(p => p.id === activePhoto.id ? updatedPhoto : p);
       await saveGalleryData(updatedList, null);
       setCurrentPhoto(updatedPhoto);
@@ -940,11 +1062,12 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
   };
 
   const executeViewerRename = async () => {
-    if(!viewerRenameInput.trim() || !currentPhoto) return;
+    const activePhoto = displayPhotos[viewerIndex] || currentPhoto;
+    if (!viewerRenameInput.trim() || !activePhoto) return;
     const newName = viewerRenameInput.trim();
-    const newPhotos = photos.map(p => p.id === currentPhoto.id ? {...p, currentName: newName, modifiedAt: new Date().toISOString()} : p);
+    const newPhotos = photos.map(p => p.id === activePhoto.id ? { ...p, currentName: newName, modifiedAt: new Date().toISOString() } : p);
     await saveGalleryData(newPhotos, null);
-    setCurrentPhoto({...currentPhoto, currentName: newName});
+    setCurrentPhoto({ ...activePhoto, currentName: newName });
     setShowViewerRename(false);
     showSmartToast('Renamed successfully', 'edit-2');
   };
@@ -970,8 +1093,10 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
       );
       
       await MediaLibrary.saveToLibraryAsync(processedImage.uri);
+      await FileSystem.deleteAsync(processedImage.uri, { idempotent: true }).catch(() => {});
+      await logActivity('Gallery', 'PHOTO_EXPORTED', `Exported "${targetPhoto.currentName || 'Photo'}" to device gallery.`, 'IMPORTANT');
       setTimeout(() => { global.ignoreBackgroundLock = false; }, 1500);
-      showSmartToast('Saved to Gallery', 'download', 'success');
+      showSmartToast('Saved to Device Gallery', 'download', 'success');
     } catch (err) {
       setTimeout(() => { global.ignoreBackgroundLock = false; }, 1500);
       showSmartToast('Failed to save', 'alert-triangle', 'error');
@@ -984,8 +1109,8 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
   return (
     <View style={styles.containerMain}>
       
-      {isSelectionMode && (
-        <View style={[styles.selectionBar, { top: insets.top + 10, backgroundColor: isDark ? '#1E293B' : '#FFFFFF' }]}>
+       {isSelectionMode && (
+        <View style={[styles.selectionBar, { top: insets.top + 10, backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderColor: isDark ? '#1E293B' : '#E2E8F0' }]}>
            <View style={{flexDirection: 'row', alignItems: 'center'}}>
               <TouchableOpacity onPress={clearSelection} style={{marginRight: 12}}><Feather name="x" size={24} color={themeColors.textDark} /></TouchableOpacity>
               <Text style={{fontSize: 16, fontWeight: '700', color: themeColors.textDark}}>{selectedPhotos.length} Selected</Text>
@@ -1002,15 +1127,15 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
 
       {toastData.visible && (
         <Animated.View style={[styles.premiumToast, { transform: [{ translateY: toastTranslateY }], opacity: toastOpacity }]} pointerEvents="none">
-           <Feather name={toastData.icon} size={18} color={toastData.type === 'error' ? '#EF4444' : sgAccent} style={{marginRight: 8}} />
-           <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '700', marginLeft: 8 }}>{toastData.message}</Text>
+           <Feather name={toastData.icon} size={18} color={toastData.type === 'error' ? '#EF4444' : sgAccent} style={{marginRight: 10}} />
+           <Text style={{ flex: 1, flexShrink: 1, color: '#FFFFFF', fontSize: 13.5, fontWeight: '700', lineHeight: 19 }}>{toastData.message}</Text>
         </Animated.View>
       )}
 
       <LinearGradient colors={themeColors.background} style={styles.containerMain}>
         {isSelectionMode && <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.04)', zIndex: 1 }]} pointerEvents="none" />}
         
-        {/* 🚀 NEW: Floating Animated Header */}
+        {/* 🚀 Floating Animated Header (Matched to #020617 / #F8FAFC base) */}
         <Animated.View style={{
             paddingTop: insets.top + 10,
             paddingHorizontal: GRID_PADDING,
@@ -1018,22 +1143,31 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
             position: 'absolute',
             top: 0, left: 0, right: 0,
             zIndex: 10,
-            backgroundColor: isDark ? '#0F172A' : '#F8F9FB' // Matches app theme background
+            backgroundColor: isDark ? '#020617' : '#F8FAFC'
         }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', height: 40, marginBottom: 10, opacity: isSelectionMode ? 0.3 : 1 }}>
               <Text style={{ fontSize: 22, fontWeight: '800', letterSpacing: -0.5, color: themeColors.textDark }}>SafeGallery</Text>
-              <TouchableOpacity onPress={() => setShowSortSheet(true)} style={{ width: 36, height: 36, borderRadius: 18, justifyContent: 'center', alignItems: 'center', backgroundColor: isDark ? '#1E293B' : '#F1F5F9' }} disabled={isSelectionMode}>
+              <TouchableOpacity onPress={() => setShowSortSheet(true)} style={{ width: 38, height: 38, borderRadius: 14, justifyContent: 'center', alignItems: 'center', backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderWidth: 1, borderColor: isDark ? '#1E293B' : '#E2E8F0' }} disabled={isSelectionMode}>
                 <Feather name="sliders" size={16} color={themeColors.textDark} />
               </TouchableOpacity>
             </View>
 
             <View style={{ marginBottom: 14, zIndex: 10, opacity: isSelectionMode ? 0.3 : 1 }} pointerEvents={isSelectionMode ? 'none' : 'auto'}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', height: 44, borderRadius: 100, paddingHorizontal: 16, borderWidth: 1, backgroundColor: isDark ? '#1E293B' : '#F8F9FB', borderColor: isDark ? '#334155' : '#EEF1F5' }}>
-                <Feather name="search" size={18} color={isDark ? '#94A3B8' : '#64748B'} style={{ marginRight: 8 }} />
-                <TextInput style={{ flex: 1, fontSize: 14, fontWeight: '500', color: isDark ? '#F8FAFC' : '#0F172A' }} placeholder="Search names, folders..." placeholderTextColor={isDark ? '#64748B' : '#94A3B8'} value={searchQuery} onChangeText={setSearchQuery} onFocus={() => setIsSearchActive(true)} returnKeyType="search" />
+              <View style={{ flexDirection: 'row', alignItems: 'center', height: 44, borderRadius: 16, paddingHorizontal: 14, borderWidth: 1, backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderColor: isDark ? '#1E293B' : '#E2E8F0' }}>
+                <Feather name="search" size={17} color={isDark ? '#64748B' : '#94A3B8'} style={{ marginRight: 8 }} />
+                <TextInput
+                  style={{ flex: 1, fontSize: 14, fontWeight: '500', color: isDark ? '#F8FAFC' : '#0F172A' }}
+                  placeholder="Search names, folders, dates..."
+                  placeholderTextColor={isDark ? '#64748B' : '#94A3B8'}
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  onFocus={() => setIsSearchActive(true)}
+                  onBlur={() => { if (!searchQuery.trim()) setIsSearchActive(false); }}
+                  returnKeyType="search"
+                />
                 {searchQuery.length > 0 && (
-                  <TouchableOpacity onPress={() => { setSearchQuery(''); setActiveTab('All'); }} style={{ padding: 4 }}>
-                    <Feather name="x-circle" size={18} color={isDark ? '#94A3B8' : '#64748B'} />
+                  <TouchableOpacity onPress={() => { setSearchQuery(''); setActiveTab('All'); setIsSearchActive(false); }} style={{ padding: 4 }}>
+                    <Feather name="x-circle" size={17} color={isDark ? '#94A3B8' : '#64748B'} />
                   </TouchableOpacity>
                 )}
               </View>
@@ -1088,33 +1222,73 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
         </Animated.View>
 
         <View style={{flex: 1, zIndex: 2}} {...dragSelectResponder.panHandlers}>
-          {/* 🚀 NEW: AnimatedFlatList with Dynamic Padding */}
           <AnimatedFlatList 
             data={displayPhotos} keyExtractor={(item) => item.id} 
             numColumns={3} columnWrapperStyle={styles.columnWrapper} 
-            contentContainerStyle={[styles.gridContent, { paddingTop: HEADER_HEIGHT + 15 }]} 
+            contentContainerStyle={[styles.gridContent, { paddingTop: HEADER_HEIGHT + 12, flexGrow: 1 }]} 
             showsVerticalScrollIndicator={false} 
             scrollEventThrottle={16}
+            keyboardDismissMode="on-drag"
             onScroll={(e) => {
               const currentY = e.nativeEvent.contentOffset.y;
               scrollYNum.current = currentY;
               const diff = currentY - lastScrollY.current;
               
-              if (!isSearchActive) {
-                // 🚀 FIX: Jab user ekdum list ke top (first item) par aayega, sirf tabhi header dikhega
-                if (currentY <= 20) {
-                  Animated.timing(headerTranslateY, { toValue: 0, duration: 200, useNativeDriver: true }).start();
-                } 
-                // 🚀 FIX: Thoda sa bhi niche scroll kiya toh header gayab ho jayega aur wapas nahi aayega
-                else if (currentY > 20 && diff > 2) {
-                  Animated.timing(headerTranslateY, { toValue: -HEADER_HEIGHT, duration: 250, useNativeDriver: true }).start();
+              if (!isSearchActive && displayPhotos.length > 0) {
+                if (currentY <= 16 || diff < -10) {
+                  showHeaderSmooth();
+                } else if (currentY > 40 && diff > 6) {
+                  hideHeaderSmooth();
                 }
-                // (Swipe down karne par koi code nahi diya, isliye header chup hi rahega)
               }
               lastScrollY.current = currentY;
             }}
-            getItemLayout={(data, index) => ({ length: ROW_HEIGHT, offset: 160 + ROW_HEIGHT * Math.floor(index / 3), index })}
-            maxToRenderPerBatch={8} windowSize={5} initialNumToRender={12} removeClippedSubviews={Platform.OS === 'android'}
+            maxToRenderPerBatch={9} windowSize={5} initialNumToRender={12} removeClippedSubviews={Platform.OS === 'android'}
+            ListEmptyComponent={() => (
+              <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingTop: 56, paddingHorizontal: 28 }}>
+                <View style={{ width: 72, height: 72, borderRadius: 24, backgroundColor: sgAccentLight, justifyContent: 'center', alignItems: 'center', marginBottom: 18 }}>
+                  <Feather
+                    name={searchQuery.trim() ? 'search' : activeTab === 'Favorites' ? 'star' : activeTab !== 'All' ? 'folder' : 'image'}
+                    size={30}
+                    color={sgAccent}
+                  />
+                </View>
+                <Text style={{ fontSize: 18, fontWeight: '800', color: themeColors.textDark, textAlign: 'center', marginBottom: 6 }}>
+                  {searchQuery.trim()
+                    ? 'No matching photos'
+                    : activeTab === 'Favorites'
+                      ? 'No favorites yet'
+                      : activeTab !== 'All'
+                        ? `"${activeTab}" is empty`
+                        : 'SafeGallery is Empty'}
+                </Text>
+                <Text style={{ fontSize: 13.5, color: themeColors.textLight, textAlign: 'center', lineHeight: 20, marginBottom: 22 }}>
+                  {searchQuery.trim()
+                    ? 'Try another photo name, date, or folder title.'
+                    : isDecoyMode
+                      ? 'Photos locked in this space will appear here.'
+                      : 'Import private photos or capture directly with camera—saved offline with zero cloud sync.'}
+                </Text>
+                {!isDecoyMode && !searchQuery.trim() && (
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <TouchableOpacity
+                      onPress={() => startImportFlow(false)}
+                      style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: sgAccent, paddingHorizontal: 18, height: 46, borderRadius: 16 }}
+                    >
+                      <Feather name="image" size={16} color="#FFF" style={{ marginRight: 8 }} />
+                      <Text style={{ color: '#FFF', fontWeight: '800', fontSize: 13.5 }}>Import Photos</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => startCameraCapture(false)}
+                      style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderWidth: 1, borderColor: isDark ? '#1E293B' : '#E2E8F0', paddingHorizontal: 16, height: 46, borderRadius: 16 }}
+                    >
+                      <Feather name="camera" size={16} color={themeColors.textDark} style={{ marginRight: 7 }} />
+                      <Text style={{ color: themeColors.textDark, fontWeight: '700', fontSize: 13.5 }}>Camera</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+            )}
             renderItem={({ item, index }) => (
               <SelectableCard 
                 item={item} index={index} cardWidth={PHOTO_ITEM_WIDTH} isSelected={selectedPhotos.includes(item.id)} 
@@ -1129,7 +1303,7 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
           <>
             {isFabMenuOpen && (
               <View style={[StyleSheet.absoluteFill, { zIndex: 9999, elevation: 99 }]} pointerEvents="box-none">
-                 <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: isDark ? 'rgba(0,0,0,0.6)' : 'rgba(255,255,255,0.7)', opacity: fabMenuAnim }]} />
+                 <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: isDark ? 'rgba(2, 6, 23, 0.72)' : 'rgba(248, 250, 252, 0.78)', opacity: fabMenuAnim }]} />
                  <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={toggleFabMenu} />
                  
                  <Animated.View style={[styles.fabMenuOptions, { 
@@ -1140,12 +1314,16 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
                     ] 
                  }]} pointerEvents="box-none">
                     <TouchableOpacity style={styles.fabOptionRow} onPress={() => { toggleFabMenu(); setTimeout(() => setShowCreateCollection(true), 200); }} activeOpacity={0.7}>
-                       <Text style={[styles.fabOptionText, { color: themeColors.textDark, backgroundColor: isDark ? '#1E293B' : '#FFFFFF' }]}>New Folder</Text>
-                       <View style={[styles.fabOptionIcon, { backgroundColor: isDark ? '#1E293B' : '#FFFFFF' }]}><Feather name="folder-plus" size={20} color={sgAccent} /></View>
+                       <Text style={[styles.fabOptionText, { color: themeColors.textDark, backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderColor: isDark ? '#1E293B' : '#E2E8F0' }]}>New Folder</Text>
+                       <View style={[styles.fabOptionIcon, { backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderColor: isDark ? '#1E293B' : '#E2E8F0' }]}><Feather name="folder-plus" size={20} color={sgAccent} /></View>
                     </TouchableOpacity>
-                    <TouchableOpacity style={styles.fabOptionRow} onPress={startImportFlow} activeOpacity={0.7}>
-                       <Text style={[styles.fabOptionText, { color: themeColors.textDark, backgroundColor: isDark ? '#1E293B' : '#FFFFFF' }]}>Import Photos</Text>
-                       <View style={[styles.fabOptionIcon, { backgroundColor: isDark ? '#1E293B' : '#FFFFFF' }]}><Feather name="image" size={20} color={sgAccent} /></View>
+                    <TouchableOpacity style={styles.fabOptionRow} onPress={() => startCameraCapture(true)} activeOpacity={0.7}>
+                       <Text style={[styles.fabOptionText, { color: themeColors.textDark, backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderColor: isDark ? '#1E293B' : '#E2E8F0' }]}>Take Photo</Text>
+                       <View style={[styles.fabOptionIcon, { backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderColor: isDark ? '#1E293B' : '#E2E8F0' }]}><Feather name="camera" size={20} color={sgAccent} /></View>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.fabOptionRow} onPress={() => startImportFlow(true)} activeOpacity={0.7}>
+                       <Text style={[styles.fabOptionText, { color: themeColors.textDark, backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderColor: isDark ? '#1E293B' : '#E2E8F0' }]}>Import Photos</Text>
+                       <View style={[styles.fabOptionIcon, { backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderColor: isDark ? '#1E293B' : '#E2E8F0' }]}><Feather name="image" size={20} color={sgAccent} /></View>
                     </TouchableOpacity>
                  </Animated.View>
               </View>
@@ -1163,7 +1341,7 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
 
       {/* SMART SORT MODAL */}
       {showSortSheet && (
-        <Modal visible={true} transparent animationType="fade" onRequestClose={() => setShowSortSheet(false)}>
+        <Modal visible={true} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowSortSheet(false)}>
           <View style={StyleSheet.absoluteFill}>
             <BlurView intensity={30} tint={isDark ? "dark" : "light"} style={StyleSheet.absoluteFill}>
               <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={() => setShowSortSheet(false)} />
@@ -1217,7 +1395,7 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
 
       {/* FOLDER ACTIONS MODAL */}
       {showFolderActions && selectedCollection && (
-        <Modal visible={true} transparent animationType="fade" onRequestClose={() => setShowFolderActions(false)}>
+        <Modal visible={true} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowFolderActions(false)}>
           <View style={StyleSheet.absoluteFill}>
             <BlurView intensity={25} tint={isDark ? "dark" : "light"} style={StyleSheet.absoluteFill}>
               <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={() => setShowFolderActions(false)} />
@@ -1242,7 +1420,7 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
 
       {/* RENAME FOLDER MODAL */}
       {showRenameFolder && selectedCollection && (
-        <Modal visible={true} transparent animationType="fade" onRequestClose={() => setShowRenameFolder(false)}>
+        <Modal visible={true} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowRenameFolder(false)}>
           <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={StyleSheet.absoluteFill}>
             <BlurView intensity={20} tint={isDark ? "dark" : "light"} style={StyleSheet.absoluteFill}>
               <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={() => setShowRenameFolder(false)} />
@@ -1263,7 +1441,7 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
 
       {/* CREATE FOLDER MODAL */}
       {showCreateCollection && (
-        <Modal visible={true} transparent animationType="fade" onRequestClose={() => setShowCreateCollection(false)}>
+        <Modal visible={true} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowCreateCollection(false)}>
           <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={StyleSheet.absoluteFill}>
             <BlurView intensity={20} tint={isDark ? "dark" : "light"} style={StyleSheet.absoluteFill}>
               <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={() => setShowCreateCollection(false)} />
@@ -1284,10 +1462,10 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
 
       {/* SMART ACTIONS MODAL */}
       {smartModal.visible && (
-        <Modal visible={true} transparent animationType="fade" onRequestClose={closeSmartModal}>
+        <Modal visible={true} transparent animationType="fade" statusBarTranslucent onRequestClose={closeSmartModal}>
           <View style={[StyleSheet.absoluteFill, { zIndex: 110000, elevation: 11 }]}>
              <BlurView intensity={30} tint="dark" style={[StyleSheet.absoluteFill, { justifyContent: 'center', alignItems: 'center' }]}>
-               <View style={{ width: '85%', backgroundColor: isDark ? '#1E293B' : '#FFFFFF', borderRadius: 36, padding: 24, shadowColor: '#000', shadowOffset: {width: 0, height: 10}, shadowOpacity: 0.3, shadowRadius: 20 }}>
+               <View style={{ width: '85%', backgroundColor: isDark ? '#1E293B' : '#FFFFFF', borderRadius: 28, padding: 24, shadowColor: '#000', shadowOffset: {width: 0, height: 10}, shadowOpacity: 0.3, shadowRadius: 20 }}>
                   <TouchableOpacity onPress={closeSmartModal} style={{ position: 'absolute', top: 16, right: 16, width: 36, height: 36, justifyContent: 'center', alignItems: 'center', backgroundColor: isDark ? '#334155' : '#F1F5F9', borderRadius: 18 }}><Feather name="x" size={20} color={isDark ? '#F8FAFC' : '#0F172A'} /></TouchableOpacity>
                   <View style={{ alignItems: 'center', marginBottom: 20, paddingTop: 10 }}>
                      {smartModal.type === 'delete' && <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: 'rgba(239, 68, 68, 0.1)', justifyContent: 'center', alignItems: 'center', marginBottom: 16 }}><Feather name="trash-2" size={28} color="#EF4444" /></View>}
@@ -1373,9 +1551,17 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
                     <View style={{flex: 1}}>
                       <View style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14}}>
                         <Text style={[styles.sheetTitle, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>Review ({reviewIndex + 1}/{importQueue.length})</Text>
-                        <TouchableOpacity onPress={() => { setReviewPreviewVisible(false); setImportModalVisible(false); setImportQueue([]); setReviewIndex(0); }}>
-                          <Feather name="x" size={24} color={isDark ? '#F8FAFC' : '#0F172A'} />
-                        </TouchableOpacity>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                          <TouchableOpacity
+                            onPress={() => removeQueueItem(reviewIndex)}
+                            style={{ width: 34, height: 34, borderRadius: 12, backgroundColor: 'rgba(239, 68, 68, 0.12)', justifyContent: 'center', alignItems: 'center' }}
+                          >
+                            <Feather name="trash-2" size={16} color="#EF4444" />
+                          </TouchableOpacity>
+                          <TouchableOpacity onPress={() => { setReviewPreviewVisible(false); setImportModalVisible(false); setImportQueue([]); setReviewIndex(0); }}>
+                            <Feather name="x" size={24} color={isDark ? '#F8FAFC' : '#0F172A'} />
+                          </TouchableOpacity>
+                        </View>
                       </View>
 
                       {/* 🚀 SMART INTERACTIVE TOP IMAGE PREVIEW + MULTI-IMAGE STRIP */}
@@ -1775,7 +1961,7 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
           </Animated.View>
 
           {showActionSheet && (
-            <Modal visible={true} transparent animationType="fade" onRequestClose={() => setShowActionSheet(false)}>
+            <Modal visible={true} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowActionSheet(false)}>
               <View style={[StyleSheet.absoluteFill, { zIndex: 100000 }]}>
                 <BlurView intensity={25} tint="dark" style={StyleSheet.absoluteFill}>
                   <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={() => setShowActionSheet(false)} />
@@ -1810,7 +1996,7 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
 
           {/* VIEWER RENAME MODAL */}
           {showViewerRename && (
-            <Modal visible={true} transparent animationType="fade" onRequestClose={() => setShowViewerRename(false)}>
+            <Modal visible={true} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowViewerRename(false)}>
               <KeyboardAvoidingView behavior="padding" style={StyleSheet.absoluteFill}>
                 <BlurView intensity={20} tint={isDark ? "dark" : "light"} style={StyleSheet.absoluteFill}>
                   <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={() => setShowViewerRename(false)} />
@@ -1830,7 +2016,7 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
           )}
 
           {showProperties && currentPhoto && (
-            <Modal visible={true} transparent animationType="fade" onRequestClose={() => setShowProperties(false)}>
+            <Modal visible={true} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowProperties(false)}>
               <View style={StyleSheet.absoluteFill}>
                 <BlurView intensity={25} tint="dark" style={StyleSheet.absoluteFill}>
                   <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={() => setShowProperties(false)} />
@@ -1864,8 +2050,8 @@ export default function ScanScreen({ navigation, setSwipeEnabled }) {
 
           {toastData.visible && (
             <Animated.View style={[styles.premiumToast, { transform: [{ translateY: toastTranslateY }], opacity: toastOpacity }]} pointerEvents="none">
-               <Feather name={toastData.icon} size={18} color={toastData.type === 'error' ? '#EF4444' : sgAccent} style={{marginRight: 8}} />
-               <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '700', marginLeft: 8 }}>{toastData.message}</Text>
+               <Feather name={toastData.icon} size={18} color={toastData.type === 'error' ? '#EF4444' : sgAccent} style={{marginRight: 10}} />
+               <Text style={{ flex: 1, flexShrink: 1, color: '#FFFFFF', fontSize: 13.5, fontWeight: '700', lineHeight: 19 }}>{toastData.message}</Text>
             </Animated.View>
           )}
         </Modal>
@@ -1896,24 +2082,24 @@ const styles = StyleSheet.create({
   fabContainer: { position: 'absolute', bottom: 115, right: 24, shadowOffset: {width: 0, height: 10}, shadowOpacity: 0.3, shadowRadius: 20, elevation: 10 }, 
   fab: { width: 64, height: 64, borderRadius: 32, justifyContent: 'center', alignItems: 'center' },
   
-  fabMenuOptions: { position: 'absolute', bottom: 195, right: 24, alignItems: 'flex-end', gap: 16, zIndex: 10000 },
+  fabMenuOptions: { position: 'absolute', bottom: 195, right: 24, alignItems: 'flex-end', gap: 14, zIndex: 10000 },
   fabOptionRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 4 },
-  fabOptionText: { fontSize: 16, fontWeight: '700', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 100, overflow: 'hidden', shadowColor: '#000', shadowOffset: {width: 0, height: 4}, shadowOpacity: 0.1, shadowRadius: 8, elevation: 4 }, 
-  fabOptionIcon: { width: 50, height: 50, borderRadius: 25, justifyContent: 'center', alignItems: 'center', shadowColor: '#000', shadowOffset: {width: 0, height: 4}, shadowOpacity: 0.1, shadowRadius: 8, elevation: 4 },
+  fabOptionText: { fontSize: 15, fontWeight: '700', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 16, borderWidth: 1, overflow: 'hidden', shadowColor: '#000', shadowOffset: {width: 0, height: 4}, shadowOpacity: 0.12, shadowRadius: 8, elevation: 4 }, 
+  fabOptionIcon: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, justifyContent: 'center', alignItems: 'center', shadowColor: '#000', shadowOffset: {width: 0, height: 4}, shadowOpacity: 0.12, shadowRadius: 8, elevation: 4 },
   
-  selectionBar: { position: 'absolute', left: 16, right: 16, borderRadius: 100, height: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, zIndex: 999, elevation: 10, shadowColor: '#000', shadowOffset: {width: 0, height: 5}, shadowOpacity: 0.2, shadowRadius: 10 },
+  selectionBar: { position: 'absolute', left: 16, right: 16, borderRadius: 20, borderWidth: 1, height: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18, zIndex: 999, elevation: 10, shadowColor: '#000', shadowOffset: {width: 0, height: 5}, shadowOpacity: 0.2, shadowRadius: 10 },
   
   modalOverlayBottom: { flex: 1, backgroundColor: 'transparent', justifyContent: 'flex-end' }, 
-  bottomSheet: { width: '100%', borderTopLeftRadius: 36, borderTopRightRadius: 36, paddingHorizontal: 24, paddingBottom: 40, paddingTop: 12 }, 
+  bottomSheet: { width: '100%', borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 24, paddingBottom: 40, paddingTop: 12 }, 
   sheetHandle: { width: 40, height: 4, borderRadius: 2, alignSelf: 'center', marginBottom: 20 }, 
   sheetTitle: { fontSize: 18, fontWeight: '800' }, 
-  inputBox: { height: 54, borderRadius: 100, paddingHorizontal: 20, fontSize: 16, fontWeight: '600', borderWidth: 1 }, 
-  applyBtn: { height: 56, borderRadius: 100, justifyContent: 'center', alignItems: 'center' }, 
+  inputBox: { height: 54, borderRadius: 16, paddingHorizontal: 18, fontSize: 15.5, fontWeight: '600', borderWidth: 1 }, 
+  applyBtn: { height: 54, borderRadius: 16, justifyContent: 'center', alignItems: 'center' }, 
   applyBtnText: { color: '#FFF', fontSize: 16, fontWeight: '800' },
   sortOptionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 16, borderBottomWidth: 1 },
   sortOptionText: { fontSize: 16, fontWeight: '600' },
   importOptionBtn: { flexDirection: 'row', alignItems: 'center', padding: 18, borderRadius: 24 },
-  premiumToast: { position: 'absolute', bottom: 120, alignSelf: 'center', zIndex: 9999999, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 22, paddingVertical: 14, borderRadius: 999, backgroundColor: '#0F172A', borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)' },
+  premiumToast: { position: 'absolute', bottom: 110, left: 20, right: 20, zIndex: 9999999, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 18, paddingVertical: 14, borderRadius: 20, backgroundColor: '#0F172A', borderWidth: 1, borderColor: '#1E293B', elevation: 12 },
 
   topGradientContainer: { position: 'absolute', top: 0, left: 0, right: 0, height: 130, zIndex: 11000 },
   viewerHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20 },

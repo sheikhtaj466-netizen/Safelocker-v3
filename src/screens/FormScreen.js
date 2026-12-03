@@ -1,8 +1,8 @@
 // File: src/screens/FormScreen.js
 import React, { useState, useEffect, useContext, useRef, useCallback } from 'react';
 import { 
-  View, Text, StyleSheet, TextInput, TouchableOpacity, 
-  ScrollView, Alert, KeyboardAvoidingView, Platform, Pressable, ActivityIndicator, Keyboard, Image, DeviceEventEmitter
+  View, Text, StyleSheet, TextInput, TouchableOpacity, AppState,
+  ScrollView, KeyboardAvoidingView, Platform, Pressable, ActivityIndicator, Keyboard, Image, DeviceEventEmitter
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
@@ -11,6 +11,7 @@ import * as Haptics from 'expo-haptics';
 import CryptoJS from 'crypto-js';
 import * as ImagePicker from 'expo-image-picker';
 import * as Clipboard from 'expo-clipboard';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // Polyfill for random generation
 if (!CryptoJS.lib.WordArray.random_polyfilled) {
@@ -27,6 +28,28 @@ import {
   processSecureAttachments, loadSecureImage, ensureVaultKey 
 } from '../utils/storage';
 import { ThemeContext } from '../ThemeContext';
+import { showAppAlert } from '../components/AppAlertModal';
+
+const FORM_DRAFT_KEY = 'SAFELOCKER_FORM_DRAFT_V3';
+
+const buildFormSnapshot = (data = {}, cFields = [], atts = [], entryType = '') => {
+  const ignoreKeys = new Set([
+    'id', 'type', 'createdAt', 'updatedAt', 'customFields', 'attachments',
+    'isFavorite', 'is_decoy', 'isDecoy', 'folderId', 'order',
+    ...(entryType === 'Travel' ? [] : ['date'])
+  ]);
+  const fields = {};
+  Object.keys(data || {}).sort().forEach((k) => {
+    if (ignoreKeys.has(k)) return;
+    const val = data[k] !== undefined && data[k] !== null ? String(data[k]).trim() : '';
+    if (val !== '') fields[k] = val;
+  });
+  const cleanedCustom = (cFields || [])
+    .filter((cf) => (cf?.label || '').trim() !== '' || (cf?.value || '').trim() !== '')
+    .map((cf) => ({ l: (cf.label || '').trim(), v: (cf.value || '').trim() }));
+  const cleanedAtts = (atts || []).map((a) => a?.id || a?.path || a?.uri || '');
+  return JSON.stringify({ fields, customFields: cleanedCustom, attachments: cleanedAtts });
+};
 
 const TYPE_SCHEMAS = {
   'Login': [{ key: 'title', label: 'Title *', placeholder: 'e.g. Google, Instagram', autoCapitalize: 'words' }, { key: 'username', label: 'Username/Email', placeholder: 'Enter email or username' }, { key: 'password', label: 'Password', placeholder: 'Enter password', isSecure: true, autoCapitalize: 'none' }, { key: 'twoFactor', label: '2FA Backup Codes', placeholder: 'Enter numerical backup codes', autoCapitalize: 'none' }, { key: 'url', label: 'Website (Optional)', placeholder: 'https://...', autoCapitalize: 'none' }, { key: 'notes', label: 'Notes', placeholder: 'Add any extra details...', multiline: true, bigArea: true }],
@@ -167,12 +190,19 @@ const SmartInput = React.memo(({ field, value, onChangeText, isFocused, onFocusF
 
   const handleQuickGeneratePwd = () => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*';
-    let generated = '';
-    for (let i = 0; i < 14; i++) {
-      generated += chars.charAt(Math.floor(Math.random() * chars.length));
+    const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const lower = 'abcdefghijkmnopqrstuvwxyz';
+    const nums = '23456789';
+    const syms = '!@#$%&*';
+    const all = upper + lower + nums + syms;
+    const pick = (set) => set.charAt(Math.floor(Math.random() * set.length));
+    const arr = [pick(upper), pick(lower), pick(nums), pick(syms)];
+    for (let i = 0; i < 12; i++) arr.push(pick(all));
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
     }
-    onChangeText(field.key, generated);
+    onChangeText(field.key, arr.join(''));
     setShowPassword(true);
   };
 
@@ -191,6 +221,9 @@ const SmartInput = React.memo(({ field, value, onChangeText, isFocused, onFocusF
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
         <Text style={[styles.label, { color: isDark ? '#94A3B8' : '#64748B', marginBottom: 0 }]}>{field.label}</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {field.multiline && value?.length > 0 && (
+            <Text style={{ fontSize: 11, fontWeight: '700', color: isDark ? '#64748B' : '#94A3B8' }}>{value.length} chars</Text>
+          )}
           {isPasswordField && (
             <TouchableOpacity onPress={handleQuickGeneratePwd} style={[styles.miniToolPill, { backgroundColor: themeColors.primary + '18' }]}>
               <Feather name="zap" size={11} color={themeColors.primary} style={{ marginRight: 4 }} />
@@ -198,9 +231,9 @@ const SmartInput = React.memo(({ field, value, onChangeText, isFocused, onFocusF
             </TouchableOpacity>
           )}
           {isFocused && !field.multiline && !value && (
-            <TouchableOpacity onPress={handleQuickPaste} style={[styles.miniToolPill, { backgroundColor: isDark ? '#1E293B' : '#F1F5F9' }]}>
-              <Feather name="clipboard" size={11} color={isDark ? '#94A3B8' : '#64748B'} style={{ marginRight: 4 }} />
-              <Text style={{ fontSize: 11, fontWeight: '700', color: isDark ? '#94A3B8' : '#64748B' }}>Paste</Text>
+            <TouchableOpacity onPress={handleQuickPaste} style={[styles.miniToolPill, { backgroundColor: isDark ? '#1E293B' : '#E2E8F0' }]}>
+              <Feather name="clipboard" size={11} color={isDark ? '#94A3B8' : '#475569'} style={{ marginRight: 4 }} />
+              <Text style={{ fontSize: 11, fontWeight: '700', color: isDark ? '#94A3B8' : '#475569' }}>Paste</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -208,7 +241,7 @@ const SmartInput = React.memo(({ field, value, onChangeText, isFocused, onFocusF
 
       <View style={[
         styles.inputWrapper, 
-        { backgroundColor: isDark ? '#0F172A' : '#F1F5F9', borderColor: isDark ? '#1E293B' : '#E2E8F0' },
+        { backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderColor: isDark ? '#1E293B' : '#E2E8F0' },
         isFocused && { borderColor: themeColors.primary, borderWidth: 1.5, backgroundColor: isDark ? '#1E293B' : '#FFFFFF' },
         field.multiline && { height: field.bigArea ? 140 : 100, alignItems: 'flex-start', paddingTop: 14 }
       ]}>
@@ -296,28 +329,185 @@ export default function FormScreen({ route, navigation }) {
   const [secureVisibleMap, setSecureVisibleMap] = useState({});
 
   const isSavedRef = useRef(false);
-  const isDirtyRef = useRef(false); // 🚀 TRUE DIRTY TRACKER: Sirf tabhi true hoga jab user sach me kuch change karega
+  const allowLeaveRef = useRef(false);
+  const isAlertOpenRef = useRef(false);
+  const leftWithUnsavedRef = useRef(false);
+  const initialSnapshotRef = useRef(
+    buildFormSnapshot(editEntry || {}, editEntry?.customFields || [], editEntry?.attachments || [], type)
+  );
 
+  const isDirty = buildFormSnapshot(formData, customFields, attachments, type) !== initialSnapshotRef.current;
+
+  const latestStateRef = useRef({ formData, customFields, attachments, saveState, isDirty });
+  latestStateRef.current = { formData, customFields, attachments, saveState, isDirty };
+
+  const clearEncryptedDraft = useCallback(async () => {
+    try { await AsyncStorage.removeItem(FORM_DRAFT_KEY); } catch (e) {}
+  }, []);
+
+  const saveEncryptedDraft = useCallback(async () => {
+    try {
+      const { formData: fd, customFields: cf, attachments: atts, isDirty: dirty } = latestStateRef.current;
+      if (!dirty || isSavedRef.current || allowLeaveRef.current) return;
+      const activeKey = await ensureVaultKey();
+      if (!activeKey) return;
+      const payload = JSON.stringify({
+        type: String(type),
+        editEntryId: editEntry ? String(editEntry.id) : null,
+        formData: fd,
+        customFields: cf,
+        attachments: atts,
+        savedAt: Date.now()
+      });
+      const encrypted = CryptoJS.AES.encrypt(payload, activeKey).toString();
+      await AsyncStorage.setItem(FORM_DRAFT_KEY, encrypted);
+    } catch (e) {}
+  }, [type, editEntry]);
+
+  // 🛡️ 1. ACCIDENTAL BACK GUARD (Header Arrow + Android Hardware Back + Swipe Gesture)
   useEffect(() => {
     const unsubscribe = navigation.addListener('beforeRemove', (e) => {
-      if (isSavedRef.current) return;
+      if (isSavedRef.current || allowLeaveRef.current || global.isSystemAutoLock) return;
 
-      if (saveState === 'loading' || saveState === 'success') {
+      const { saveState: curSave, isDirty: dirty } = latestStateRef.current;
+      if (curSave === 'loading' || curSave === 'success') {
         e.preventDefault();
         return;
       }
 
-      if (!isDirtyRef.current) return;
+      if (!dirty) {
+        clearEncryptedDraft();
+        return;
+      }
 
       e.preventDefault();
-      Alert.alert('Discard Unsaved Changes?', 'You have unsaved changes. Are you sure you want to go back?', [
-        { text: "Keep Editing", style: 'cancel', onPress: () => {} },
-        { text: 'Discard', style: 'destructive', onPress: () => navigation.dispatch(e.data.action) },
-      ]);
+      if (isAlertOpenRef.current) return;
+      isAlertOpenRef.current = true;
+      Keyboard.dismiss();
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+
+      showAppAlert(
+        'Discard Unsaved Changes?',
+        `You have unsaved details in this ${type} entry. Going back now will permanently discard them.`,
+        [
+          {
+            text: 'Keep Editing',
+            style: 'cancel',
+            onPress: () => { isAlertOpenRef.current = false; }
+          },
+          {
+            text: 'Discard',
+            style: 'destructive',
+            onPress: async () => {
+              isAlertOpenRef.current = false;
+              allowLeaveRef.current = true;
+              await clearEncryptedDraft();
+              navigation.dispatch(e.data.action);
+            }
+          }
+        ]
+      );
     });
     return unsubscribe;
-  }, [navigation, saveState]);
-  
+  }, [navigation, type, clearEncryptedDraft]);
+
+  // 🛡️ 2. APP MINIMIZE / CLOSE & REOPEN GUARD (Sirf Entry Likhte Waqt)
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState.match(/inactive|background/)) {
+        if (!global.ignoreBackgroundLock && !isSavedRef.current && !allowLeaveRef.current && latestStateRef.current.isDirty) {
+          leftWithUnsavedRef.current = true;
+          saveEncryptedDraft();
+        }
+      } else if (nextState === 'active') {
+        if (leftWithUnsavedRef.current && !isSavedRef.current && !allowLeaveRef.current && !global.isSystemAutoLock) {
+          leftWithUnsavedRef.current = false;
+          setTimeout(() => {
+            if (!isMountedRef.current || isSavedRef.current || allowLeaveRef.current || global.isSystemAutoLock) return;
+            if (!latestStateRef.current.isDirty || isAlertOpenRef.current) return;
+            isAlertOpenRef.current = true;
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+            showAppAlert(
+              'Unsaved Entry In Progress',
+              `You left the app while editing this ${type} entry. Would you like to keep editing or discard your changes?`,
+              [
+                {
+                  text: 'Keep Editing',
+                  style: 'cancel',
+                  onPress: () => { isAlertOpenRef.current = false; }
+                },
+                {
+                  text: 'Discard',
+                  style: 'destructive',
+                  onPress: async () => {
+                    isAlertOpenRef.current = false;
+                    allowLeaveRef.current = true;
+                    await clearEncryptedDraft();
+                    navigation.goBack();
+                  }
+                }
+              ]
+            );
+          }, 350);
+        }
+      }
+    });
+    return () => sub.remove();
+  }, [navigation, type, saveEncryptedDraft, clearEncryptedDraft]);
+
+  // 🛡️ 3. ENCRYPTED DRAFT RECOVERY (Agar App Close/Kill Ho Gayi Thi Entry Likhte Waqt)
+  useEffect(() => {
+    const checkSavedDraft = async () => {
+      try {
+        const encrypted = await AsyncStorage.getItem(FORM_DRAFT_KEY);
+        if (!encrypted) return;
+        const activeKey = await ensureVaultKey();
+        if (!activeKey) return;
+        const bytes = CryptoJS.AES.decrypt(encrypted, activeKey);
+        const raw = bytes.toString(CryptoJS.enc.Utf8);
+        if (!raw) return;
+        const draft = JSON.parse(raw);
+
+        const isExpired = !draft?.savedAt || (Date.now() - draft.savedAt > 24 * 60 * 60 * 1000);
+        if (isExpired) {
+          await clearEncryptedDraft();
+          return;
+        }
+
+        const currentEditId = editEntry ? String(editEntry.id) : null;
+        if (draft.type === String(type) && (draft.editEntryId || null) === currentEditId && !isAlertOpenRef.current) {
+          isAlertOpenRef.current = true;
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+          showAppAlert(
+            'Unsaved Draft Found',
+            `You closed the app before saving your last ${type} entry. Would you like to restore your unsaved changes?`,
+            [
+              {
+                text: 'Discard',
+                style: 'destructive',
+                onPress: async () => {
+                  isAlertOpenRef.current = false;
+                  await clearEncryptedDraft();
+                }
+              },
+              {
+                text: 'Restore Draft',
+                onPress: () => {
+                  isAlertOpenRef.current = false;
+                  if (draft.formData) setFormData(draft.formData);
+                  if (Array.isArray(draft.customFields)) setCustomFields(draft.customFields);
+                  if (Array.isArray(draft.attachments)) setAttachments(draft.attachments);
+                }
+              }
+            ]
+          );
+        }
+      } catch (e) {}
+    };
+    checkSavedDraft();
+  }, [type, editEntry, clearEncryptedDraft]);
+
+  // 🚀 CUSTOM & BUILT-IN TEMPLATE SCHEMA LOADER (Smart Secure Masking + Notes Support)
   useEffect(() => {
     const fetchCustomSchema = async () => {
       if (!TYPE_SCHEMAS[type]) {
@@ -330,9 +520,20 @@ export default function FormScreen({ route, navigation }) {
         }
         
         if (dynamicFields && dynamicFields.length > 0) {
+          const hasNotesField = dynamicFields.some(f => String(f.id || f.label || '').toLowerCase() === 'notes');
           const generatedSchema = [
             { key: 'title', label: 'Title *', placeholder: `e.g. ${type} Data`, autoCapitalize: 'words' },
-            ...dynamicFields.map(f => ({ key: f.id || f.label, label: f.label, placeholder: f.placeholder || "Enter details" }))
+            ...dynamicFields.map(f => {
+              const fKey = f.id || f.label;
+              return {
+                key: fKey,
+                label: f.label,
+                placeholder: f.placeholder || 'Enter details',
+                isSecure: f.isSecure ?? checkIsSecure(f.label, fKey),
+                multiline: f.multiline || false
+              };
+            }),
+            ...(!hasNotesField ? [{ key: 'notes', label: 'Notes', placeholder: 'Add any extra details...', multiline: true, bigArea: true }] : [])
           ];
           setSchema(generatedSchema);
         }
@@ -347,7 +548,7 @@ export default function FormScreen({ route, navigation }) {
   // 🚀 CRASH & BACKGROUND LOCK SAFE IMAGE PICKER
   const pickImages = async () => {
     if (attachments.length >= 5) {
-      Alert.alert("Limit Reached", "Maximum 5 images allowed per entry.");
+      showAppAlert('Limit Reached', 'Maximum 5 images are allowed per entry.');
       return;
     }
 
@@ -362,7 +563,6 @@ export default function FormScreen({ route, navigation }) {
       setTimeout(() => { global.ignoreBackgroundLock = false; }, 1000);
 
       if (!result.canceled && result.assets?.length > 0) {
-        isDirtyRef.current = true;
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
         const newImages = result.assets.map(asset => ({ uri: asset.uri, isExisting: false }));
         setAttachments(prev => [...prev, ...newImages].slice(0, 5));
@@ -373,7 +573,6 @@ export default function FormScreen({ route, navigation }) {
   };
 
   const removeAttachment = useCallback((index) => {
-    isDirtyRef.current = true;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setAttachments(prev => prev.filter((_, i) => i !== index));
   }, []);
@@ -381,27 +580,23 @@ export default function FormScreen({ route, navigation }) {
   const addCustomField = () => {
     setCustomFields(prev => {
       if (prev.length >= 5) return prev;
-      isDirtyRef.current = true;
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       return [...prev, { id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, label: '', value: '' }];
     });
   };
 
   const removeCustomField = (id) => {
-    isDirtyRef.current = true;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     setCustomFields(prev => prev.filter(cf => cf.id !== id));
   };
 
   const updateCustomField = (id, key, text) => {
-    isDirtyRef.current = true;
     setCustomFields(prev => prev.map(cf => cf.id === id ? { ...cf, [key]: text } : cf));
   };
 
   const toggleSecureCf = (id) => setSecureVisibleMap(prev => ({ ...prev, [id]: !prev[id] }));
 
   const handleChange = useCallback((key, text) => {
-    isDirtyRef.current = true;
     setFormData(prev => ({ ...prev, [key]: text }));
   }, []);
 
@@ -414,7 +609,7 @@ export default function FormScreen({ route, navigation }) {
     setFocusedField(null);
   }, []);
 
-    const isMountedRef = useRef(true);
+  const isMountedRef = useRef(true);
   const successTimerRef = useRef(null);
 
   useEffect(() => {
@@ -427,7 +622,8 @@ export default function FormScreen({ route, navigation }) {
 
   const showPremiumSuccess = () => {
     isSavedRef.current = true;
-    isDirtyRef.current = false;
+    allowLeaveRef.current = true;
+    clearEncryptedDraft();
     setSaveState('success');
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     
@@ -450,14 +646,14 @@ export default function FormScreen({ route, navigation }) {
       const activeKey = await ensureVaultKey();
       if (!activeKey) {
         setSaveState('idle');
-        Alert.alert('Security Alert', 'Encryption key unavailable. Please unlock the app again.');
+        showAppAlert('Security Alert', 'Encryption key unavailable. Please unlock the app again.');
         return;
       }
 
       const existingData = await getVaultData();
       if (existingData === null) { 
         setSaveState('idle'); 
-        Alert.alert('Security Alert', 'Unable to load vault data securely. Please unlock again.'); 
+        showAppAlert('Security Alert', 'Unable to load vault data securely. Please unlock again.'); 
         return; 
       }
 
@@ -489,7 +685,7 @@ export default function FormScreen({ route, navigation }) {
              finalAttachments = await processSecureAttachments(attachments); 
          } 
          catch (e) { 
-             Alert.alert("Encryption Error", e?.message || "Failed to encrypt images.");
+             showAppAlert("Encryption Error", e?.message || "Failed to encrypt images.");
              setSaveState('idle');
              return; 
          }
@@ -540,23 +736,23 @@ export default function FormScreen({ route, navigation }) {
         showPremiumSuccess(); 
       } else { 
         setSaveState('idle'); 
-        Alert.alert('Save Failed', 'Could not write entry to local database. Please try again.'); 
+        showAppAlert('Save Failed', 'Could not write entry to local database. Please try again.'); 
       }
     } catch (error) { 
       setSaveState('idle'); 
-      Alert.alert('System Error', error?.message || 'Something went wrong while saving.'); 
+      showAppAlert('System Error', error?.message || 'Something went wrong while saving.'); 
     }
   };
 
   const isValidColor = (c) =>     typeof c === 'string' &&     c.trim().length >= 4 &&     !c.includes('NaN') &&     !c.includes('undefined') &&     !c.includes('null');    const rawGradient = Array.isArray(themeColors?.primaryGradient)     ? themeColors.primaryGradient.filter(isValidColor)     : [];   const fallbackPrimary = isValidColor(themeColors?.primary) ? themeColors.primary : '#6C5CE7';   const gradientColors = rawGradient.length >= 2 ? rawGradient : [fallbackPrimary, fallbackPrimary];
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#020617' : '#FFFFFF' }]}>
+    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#020617' : '#F8FAFC' }]}>
       
       {saveState === 'success' && (
-        <View style={[StyleSheet.absoluteFill, { zIndex: 999999, elevation: 999999, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'center', alignItems: 'center' }]}>
+        <View style={[StyleSheet.absoluteFill, { zIndex: 999999, elevation: 99999, backgroundColor: 'rgba(2, 6, 23, 0.78)', justifyContent: 'center', alignItems: 'center' }]}>
             <View style={[styles.successCard, { backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderColor: isDark ? '#1E293B' : '#E2E8F0', borderWidth: 1 }]}>
-              <View style={styles.successIconBox}><Feather name="check" size={40} color="#10B981" /></View>
+              <View style={styles.successIconBox}><Feather name="check" size={38} color="#10B981" /></View>
               <Text style={[styles.successTitle, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>Secured & Saved</Text>
               <Text style={[styles.successSub, { color: isDark ? '#94A3B8' : '#64748B' }]}>Your {type} entry is encrypted.</Text>
             </View>
@@ -564,11 +760,32 @@ export default function FormScreen({ route, navigation }) {
       )}
 
       <View style={styles.header}>
-        <Pressable onPress={() => navigation.goBack()} style={({pressed}) => [styles.backBtn, { backgroundColor: isDark ? '#0F172A' : '#F1F5F9', borderColor: isDark ? '#1E293B' : '#E2E8F0', borderWidth: 1 }, pressed && {opacity: 0.7}]}>
+        <Pressable onPress={() => navigation.goBack()} style={({pressed}) => [styles.backBtn, { backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderColor: isDark ? '#1E293B' : '#E2E8F0', borderWidth: 1 }, pressed && {opacity: 0.7}]}>
           <Feather name="arrow-left" size={20} color={isDark ? '#F8FAFC' : '#0F172A'} />
         </Pressable>
-        <Text style={[styles.headerTitle, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>{editEntry ? 'Edit' : 'Add'} {type}</Text>
-        <View style={{ width: 44 }} />
+        <Text style={[styles.headerTitle, { color: isDark ? '#F8FAFC' : '#0F172A' }]} numberOfLines={1}>{editEntry ? 'Edit' : 'Add'} {type}</Text>
+        <View style={{ minWidth: 44, alignItems: 'flex-end' }}>
+          {isDirty && isFormValid ? (
+            <TouchableOpacity
+              onPress={handleSave}
+              disabled={saveState !== 'idle'}
+              style={[styles.headerActionPill, { backgroundColor: fallbackPrimary }]}
+            >
+              {saveState === 'loading' ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>Save</Text>
+              )}
+            </TouchableOpacity>
+          ) : isDirty ? (
+            <View style={[styles.headerStatusPill, { backgroundColor: isDark ? 'rgba(245, 158, 11, 0.14)' : '#FEF3C7', borderColor: isDark ? 'rgba(245, 158, 11, 0.3)' : '#FDE68A' }]}>
+              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#F59E0B', marginRight: 5 }} />
+              <Text style={{ color: isDark ? '#FBBF24' : '#B45309', fontSize: 11, fontWeight: '800' }}>Draft</Text>
+            </View>
+          ) : (
+            <View style={{ width: 44 }} />
+          )}
+        </View>
       </View>
 
        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 12}>
@@ -601,7 +818,7 @@ export default function FormScreen({ route, navigation }) {
             const cfCapType = getSmartCapitalization(cf.label);
 
             return (
-              <View key={cf.id} style={{ marginBottom: 16, backgroundColor: isDark ? '#0F172A' : '#F8FAFC', padding: 16, borderRadius: 16, borderWidth: 1, borderColor: isDark ? '#1E293B' : '#E2E8F0' }}>
+              <View key={cf.id} style={{ marginBottom: 16, backgroundColor: isDark ? '#0F172A' : '#FFFFFF', padding: 16, borderRadius: 24, borderWidth: 1, borderColor: isDark ? '#1E293B' : '#E2E8F0' }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
                   <Text style={{ fontSize: 12, fontWeight: '800', color: themeColors.primary, letterSpacing: 1 }}>EXTRA FIELD {index + 1}</Text>
                   <TouchableOpacity onPress={() => removeCustomField(cf.id)} style={{ padding: 4, marginRight: -4, marginTop: -4 }}>
@@ -671,35 +888,42 @@ export default function FormScreen({ route, navigation }) {
             <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12 }}>
               <View style={{ height: 1, flex: 1, backgroundColor: isDark ? '#1E293B' : '#E2E8F0' }} />
               <View style={{ flexDirection: 'row', alignItems: 'center', marginHorizontal: 12 }}>
-                <Feather name="paperclip" size={12} color={isDark ? '#475569' : '#94A3B8'} style={{ marginRight: 6 }} />
-                <Text style={{ fontSize: 12, fontWeight: '800', color: isDark ? '#475569' : '#94A3B8', letterSpacing: 1 }}>
-                  ATTACHMENTS (OPTIONAL)
+                <Feather name="paperclip" size={12} color={isDark ? '#64748B' : '#94A3B8'} style={{ marginRight: 6 }} />
+                <Text style={{ fontSize: 11.5, fontWeight: '800', color: isDark ? '#64748B' : '#94A3B8', letterSpacing: 1 }}>
+                  {attachments.length > 0 ? `ATTACHMENTS (${attachments.length}/5)` : 'ATTACHMENTS (OPTIONAL)'}
                 </Text>
               </View>
               <View style={{ height: 1, flex: 1, backgroundColor: isDark ? '#1E293B' : '#E2E8F0' }} />
             </View>
 
             {attachments.length > 0 ? (
-              <View style={{ backgroundColor: isDark ? '#0F172A' : '#F8FAFC', padding: 16, borderRadius: 16, borderWidth: 1, borderColor: isDark ? '#1E293B' : '#E2E8F0' }}>
+              <View style={{ backgroundColor: isDark ? '#0F172A' : '#FFFFFF', padding: 16, borderRadius: 24, borderWidth: 1, borderColor: isDark ? '#1E293B' : '#E2E8F0' }}>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
                   {attachments.map((img, idx) => (
                     <AttachmentThumbnail key={img.id || idx} img={img} idx={idx} isDark={isDark} onRemove={removeAttachment} />
                   ))}
                   
                   {attachments.length < 5 && (
-                    <TouchableOpacity onPress={pickImages} style={{ width: 75, height: 75, borderRadius: 12, borderWidth: 2, borderColor: isDark ? '#334155' : '#CBD5E1', borderStyle: 'dashed', justifyContent: 'center', alignItems: 'center' }}>
+                    <TouchableOpacity onPress={pickImages} style={{ width: 75, height: 75, borderRadius: 14, borderWidth: 1.5, borderColor: isDark ? '#334155' : '#CBD5E1', borderStyle: 'dashed', justifyContent: 'center', alignItems: 'center' }}>
                       <Feather name="plus" size={24} color={isDark ? '#64748B' : '#94A3B8'} />
                     </TouchableOpacity>
                   )}
                 </View>
               </View>
             ) : (
-              <TouchableOpacity onPress={pickImages} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', height: 56, borderRadius: 16, borderWidth: 2, borderColor: isDark ? '#1E293B' : '#E2E8F0', borderStyle: 'dashed' }}>
+              <TouchableOpacity onPress={pickImages} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', height: 56, borderRadius: 20, backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderWidth: 1.5, borderColor: isDark ? '#1E293B' : '#E2E8F0', borderStyle: 'dashed' }}>
                 <Feather name="image" size={18} color={themeColors.primary} style={{ marginRight: 8 }} />
-                <Text style={{ color: themeColors.primary, fontWeight: '700', fontSize: 15 }}>Add Images (Max 5)</Text>
+                <Text style={{ color: themeColors.primary, fontWeight: '700', fontSize: 15 }}>Add Encrypted Images (Max 5)</Text>
               </TouchableOpacity>
             )}
           </View>
+
+          {isDirty && !isFormValid && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 6, marginBottom: -12 }}>
+              <Feather name="info" size={13} color="#F59E0B" style={{ marginRight: 6 }} />
+              <Text style={{ fontSize: 12, fontWeight: '700', color: isDark ? '#FBBF24' : '#B45309' }}>Enter a Title above to enable Encrypt & Save</Text>
+            </View>
+          )}
 
           {/* 5. Encrypt & Save Button */}
           <Pressable disabled={!isFormValid || saveState !== 'idle'} activeOpacity={0.9} onPress={handleSave} style={({ pressed }) => [styles.btnWrapper, pressed && { transform: [{ scale: 0.98 }] }]}>
@@ -729,19 +953,21 @@ export default function FormScreen({ route, navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, height: 56, marginTop: 10 },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, height: 56, marginTop: 6 },
   backBtn: { width: 44, height: 44, borderRadius: 14, justifyContent: 'center', alignItems: 'center' },
-  headerTitle: { fontSize: 20, fontWeight: '800' },
+  headerTitle: { flex: 1, fontSize: 19, fontWeight: '800', textAlign: 'center', marginHorizontal: 10, letterSpacing: -0.3 },
+  headerActionPill: { height: 34, paddingHorizontal: 14, borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
+  headerStatusPill: { flexDirection: 'row', alignItems: 'center', height: 30, paddingHorizontal: 10, borderRadius: 10, borderWidth: 1 },
   scrollContent: { paddingHorizontal: 16, paddingBottom: 100 }, 
   inputGroup: { marginBottom: 16 }, 
   label: { fontSize: 13, fontWeight: '700', marginBottom: 8, marginLeft: 4 },
   miniToolPill: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 100 },
   inputWrapper: { flexDirection: 'row', alignItems: 'center', height: 56, borderRadius: 16, paddingHorizontal: 16, borderWidth: 1 },
-  input: { flex: 1, fontSize: 16, fontWeight: '600', height: '100%' },
+  input: { flex: 1, fontSize: 15.5, fontWeight: '600', height: '100%' },
   iconBtn: { padding: 4, marginLeft: 6 },
   
   btnWrapper: { marginTop: 24, marginBottom: 20 }, 
-  primaryBtn: { height: 56, borderRadius: 18, justifyContent: 'center', alignItems: 'center', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.3, shadowRadius: 12, elevation: 8 },
+  primaryBtn: { height: 56, borderRadius: 16, justifyContent: 'center', alignItems: 'center', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.25, shadowRadius: 12, elevation: 6 },
   primaryBtnText: { color: '#FFFFFF', fontSize: 17, fontWeight: '800', letterSpacing: 0.5 },
 
   successCard: { width: 230, padding: 24, borderRadius: 28, alignItems: 'center', shadowColor: '#000', shadowOffset: {width: 0, height: 10}, shadowOpacity: 0.2, shadowRadius: 20, elevation: 10 },
