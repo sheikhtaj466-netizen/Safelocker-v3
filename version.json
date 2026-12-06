@@ -1,0 +1,10 @@
+{
+  "latestVersion": "3.0.0",
+  "downloadUrl": "https://sheikhtaj466-netizen.github.io/Safelocker-v3/",
+  "forceUpdate": false,
+  "notes": [
+    "AES-256 SQLite vault & streaming .slbackup engine",
+    "30-second copy-paste grace window on Form & Details",
+    "Enhanced SafeGallery security & UI polish"
+  ]
+}
