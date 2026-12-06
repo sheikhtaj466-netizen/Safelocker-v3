@@ -1,16 +1,39 @@
 // File: src/screens/MainDashboard.js
 import React, { useRef, useContext, useState, useEffect, useMemo, useCallback } from 'react'; 
 import { 
-  View, Text, StyleSheet, Animated, Dimensions, Alert, 
+  View, Text, StyleSheet, Animated, Dimensions, Linking, Modal, BackHandler,
   TouchableOpacity, Platform, Keyboard, FlatList, ActivityIndicator
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BlurView } from 'expo-blur';
 
+import appConfig from '../../app.json';
 import { ThemeContext } from '../ThemeContext';
 import { getSessionMode, ensureVaultKey } from '../utils/storage'; 
 import { processSingleFile } from '../utils/fileStorage'; 
+import { showAppAlert } from '../components/AppAlertModal';
+
+const CURRENT_APP_VERSION = appConfig?.expo?.version || '3.0.0';
+const PORTAL_FALLBACK_URL = 'https://sheikhtaj466-netizen.github.io/Safelocker-v3';
+const VERSION_CHECK_URLS = [
+  `${PORTAL_FALLBACK_URL}/version.json`,
+  'https://raw.githubusercontent.com/sheikhtaj466-netizen/Safelocker-v3/main/version.json',
+];
+
+const isNewerVersion = (latest = '', current = '') => {
+  const lParts = String(latest).replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+  const cParts = String(current).replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+  const maxLen = Math.max(lParts.length, cParts.length);
+  for (let i = 0; i < maxLen; i++) {
+    const l = lParts[i] || 0;
+    const c = cParts[i] || 0;
+    if (l > c) return true;
+    if (l < c) return false;
+  }
+  return false;
+};
 
 import VaultScreen from './VaultScreen';
 import ScanScreen from './ScanScreen';
@@ -69,11 +92,100 @@ export default function MainDashboard({ navigation }) {
   const [isApplyToAllChecked, setIsApplyToAllChecked] = useState(false);
   const [applyToAllGlobal, setApplyToAllGlobal] = useState(null);
 
+  const [updateInfo, setUpdateInfo] = useState(null);
+  const snackbarTimerRef = useRef(null);
+
   const [successSnackbar, setSuccessSnackbar] = useState({ visible: false, message: '', isError: false });
   const snackbarOpacity = useRef(new Animated.Value(0)).current;
   const snackbarTranslateY = useRef(new Animated.Value(50)).current;
 
   const [refreshFiles, setRefreshFiles] = useState(0);
+
+  useEffect(() => {
+    return () => { if (snackbarTimerRef.current) clearTimeout(snackbarTimerRef.current); };
+  }, []);
+
+  // 🚀 SILENT OFFLINE-SAFE UPDATE CHECKER (GitHub Pages + Raw GitHub fallback)
+  useEffect(() => {
+    let isMounted = true;
+    const checkAppUpdate = async () => {
+      try {
+        const mode = await getSessionMode();
+        if (mode === 'LIMITED' || global.isDecoyMode) return;
+
+        let data = null;
+        for (const baseUrl of VERSION_CHECK_URLS) {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 5000);
+          try {
+            const res = await fetch(`${baseUrl}?t=${Date.now()}`, {
+              headers: { 'Cache-Control': 'no-cache' },
+              signal: controller.signal,
+            });
+            clearTimeout(timeoutId);
+            if (!res.ok) continue;
+
+            const parsed = await res.json();
+            if (parsed?.latestVersion) {
+              data = parsed;
+              break;
+            }
+          } catch (e) {
+            clearTimeout(timeoutId);
+          }
+        }
+
+        if (!isMounted || !data?.latestVersion) return;
+
+        if (
+          isNewerVersion(data.latestVersion, CURRENT_APP_VERSION) &&
+          (data.forceUpdate || global.__dismissedUpdateVersion !== String(data.latestVersion))
+        ) {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          setUpdateInfo({
+            latestVersion: String(data.latestVersion),
+            downloadUrl: data.downloadUrl || PORTAL_FALLBACK_URL,
+            notes: Array.isArray(data.notes) ? data.notes : [],
+            forceUpdate: Boolean(data.forceUpdate),
+          });
+        }
+      } catch (e) {
+        // Offline hone par silently skip hoga, app normal chalegi
+      }
+    };
+
+    const timer = setTimeout(checkAppUpdate, 1200);
+    return () => {
+      isMounted = false;
+      clearTimeout(timer);
+    };
+  }, []);
+
+  const handleOpenUpdateWebsite = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    const targetUrl = updateInfo?.downloadUrl || PORTAL_FALLBACK_URL;
+    try {
+      global.ignoreBackgroundLock = true;
+      await Linking.openURL(targetUrl);
+      setTimeout(() => { global.ignoreBackgroundLock = false; }, 1500);
+      if (!updateInfo?.forceUpdate) {
+        global.__dismissedUpdateVersion = updateInfo?.latestVersion;
+        setUpdateInfo(null);
+      }
+    } catch (e) {
+      global.ignoreBackgroundLock = false;
+      showAppAlert('Browser Error', 'Could not open the update link automatically. Please visit the SafeLocker website.');
+    }
+  };
+
+  const handleDismissUpdate = () => {
+    if (updateInfo?.forceUpdate) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (updateInfo?.latestVersion) {
+      global.__dismissedUpdateVersion = updateInfo.latestVersion;
+    }
+    setUpdateInfo(null);
+  };
 
   const handleSetSwipeEnabled = useCallback((enabled) => {
     setIsScrollEnabled(prev => (prev === enabled ? prev : enabled));
@@ -88,13 +200,14 @@ export default function MainDashboard({ navigation }) {
   }, []);
 
   const showSnackbar = (msg, isError = false) => {
+      if (snackbarTimerRef.current) clearTimeout(snackbarTimerRef.current);
       setSuccessSnackbar({ visible: true, message: msg, isError });
       Animated.parallel([
           Animated.timing(snackbarOpacity, { toValue: 1, duration: 250, useNativeDriver: true }),
           Animated.spring(snackbarTranslateY, { toValue: 0, friction: 8, tension: 40, useNativeDriver: true })
       ]).start();
 
-      setTimeout(() => {
+      snackbarTimerRef.current = setTimeout(() => {
           Animated.parallel([
               Animated.timing(snackbarOpacity, { toValue: 0, duration: 250, useNativeDriver: true }),
               Animated.timing(snackbarTranslateY, { toValue: 50, duration: 250, useNativeDriver: true })
@@ -153,7 +266,7 @@ export default function MainDashboard({ navigation }) {
               choiceToUse ? { type: choiceToUse, existingId: currentFile.existingId } : null
           );
       } catch (err) {
-          Alert.alert("Developer Error Info", err.message || String(err));
+          showAppAlert('Import Error', err.message || 'Unable to process this file.');
           result = { status: 'error' };
       }
 
@@ -228,6 +341,18 @@ export default function MainDashboard({ navigation }) {
     flatListRef.current?.scrollToOffset({ offset: index * width, animated: true });
   }, []);
 
+  // 🚀 Android Hardware Back: Gallery/Files/Tools/Settings tab par back dabane se pehle Vault tab par aayega
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (currentIndexRef.current !== 0) {
+        handleTabPress(0);
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [handleTabPress]);
+
   const handleMomentumScrollEnd = useCallback((e) => {
     const newIndex = Math.round(e.nativeEvent.contentOffset.x / width);
     if (currentIndexRef.current !== newIndex) {
@@ -291,12 +416,6 @@ export default function MainDashboard({ navigation }) {
 
   return (
     <View style={[styles.container, { backgroundColor: isDark ? '#020617' : '#F8FAFC' }]}>
-      
-      {isDecoy && (
-        <View style={{ paddingTop: insets.top, backgroundColor: '#EF4444', alignItems: 'center', paddingBottom: 6 }}>
-          <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '900', letterSpacing: 2 }}>DECOY MODE ACTIVE</Text>
-        </View>
-      )}
 
       <AnimatedFlatList
         ref={flatListRef}
@@ -326,7 +445,7 @@ export default function MainDashboard({ navigation }) {
 
       {/* 🚀 TELEGRAM STYLE FLOATING BOTTOM NAVIGATION BAR */}
       <View style={[styles.bottomNavContainer, { 
-        bottom: Platform.OS === 'ios' ? Math.max(insets.bottom, 16) : 18, 
+        bottom: Math.max(insets.bottom + 8, 18), 
         left: NAV_MARGIN, 
         right: NAV_MARGIN, 
         backgroundColor: isDark ? 'rgba(15, 23, 42, 0.96)' : 'rgba(255, 255, 255, 0.97)',
@@ -426,6 +545,66 @@ export default function MainDashboard({ navigation }) {
           </View>
       )}
 
+      {/* 🚀 PREMIUM UPDATE AVAILABLE MODAL */}
+      <Modal
+        visible={Boolean(updateInfo)}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={handleDismissUpdate}
+      >
+        <View style={styles.updateOverlay}>
+          <BlurView intensity={25} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+          <View style={[styles.updateModalCard, { backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderColor: isDark ? '#1E293B' : '#E2E8F0' }]}>
+            <View style={[styles.iconRing, { backgroundColor: primaryColor + '1A' }]}>
+              <Feather name="download-cloud" size={28} color={primaryColor} />
+            </View>
+
+            <View style={[styles.versionPill, { backgroundColor: 'rgba(16, 185, 129, 0.14)', borderColor: 'rgba(16, 185, 129, 0.3)' }]}>
+              <Text style={styles.versionPillText}>v{CURRENT_APP_VERSION} → v{updateInfo?.latestVersion}</Text>
+            </View>
+
+            <Text style={[styles.popupTitle, { color: isDark ? '#F8FAFC' : '#0F172A', textAlign: 'center' }]}>
+              Update Available
+            </Text>
+            <Text style={{ color: isDark ? '#94A3B8' : '#64748B', fontSize: 13.5, textAlign: 'center', lineHeight: 20, marginBottom: 16 }}>
+              A newer version of SafeLocker is ready with the latest security improvements and fixes.
+            </Text>
+
+            {updateInfo?.notes?.length > 0 && (
+              <View style={[styles.notesBox, { backgroundColor: isDark ? '#1E293B' : '#F8FAFC', borderColor: isDark ? '#334155' : '#E2E8F0' }]}>
+                <Text style={{ fontSize: 11, fontWeight: '800', color: primaryColor, letterSpacing: 0.8, marginBottom: 8 }}>WHAT'S NEW</Text>
+                {updateInfo.notes.slice(0, 4).map((note, idx) => (
+                  <View key={idx} style={{ flexDirection: 'row', alignItems: 'flex-start', marginBottom: idx === updateInfo.notes.length - 1 ? 0 : 6 }}>
+                    <Feather name="check" size={13} color="#10B981" style={{ marginTop: 3, marginRight: 8 }} />
+                    <Text style={{ flex: 1, fontSize: 12.5, fontWeight: '600', color: isDark ? '#CBD5E1' : '#334155', lineHeight: 18 }}>{note}</Text>
+                  </View>
+                ))}
+              </View>
+            )}
+
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={handleOpenUpdateWebsite}
+              style={[styles.updatePrimaryBtn, { backgroundColor: primaryColor }]}
+            >
+              <Feather name="external-link" size={16} color="#FFFFFF" style={{ marginRight: 8 }} />
+              <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '800' }}>Update Now</Text>
+            </TouchableOpacity>
+
+            {!updateInfo?.forceUpdate && (
+              <TouchableOpacity
+                activeOpacity={0.7}
+                onPress={handleDismissUpdate}
+                style={styles.updateLaterBtn}
+              >
+                <Text style={{ color: isDark ? '#94A3B8' : '#64748B', fontSize: 13.5, fontWeight: '700' }}>Maybe Later</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      </Modal>
+
     </View>
   );
 }
@@ -470,10 +649,17 @@ const styles = StyleSheet.create({
     zIndex: 1 
   },
   floatingChip: { position: 'absolute', left: 20, right: 20, height: 60, borderRadius: 16, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, zIndex: 100, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.2, shadowRadius: 12, elevation: 10, borderWidth: 1 },
-  importPopup: { width: '85%', borderRadius: 28, padding: 24, alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.25, shadowRadius: 20, elevation: 15 },
-  iconRing: { width: 64, height: 64, borderRadius: 32, justifyContent: 'center', alignItems: 'center', marginBottom: 16 },
+  importPopup: { width: '86%', borderRadius: 28, padding: 24, alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.25, shadowRadius: 20, elevation: 15 },
+  iconRing: { width: 62, height: 62, borderRadius: 22, justifyContent: 'center', alignItems: 'center', marginBottom: 14 },
   popupTitle: { fontSize: 20, fontWeight: '800', marginBottom: 8 },
-  popupBtnRow: { flex: 1, height: 50, borderRadius: 100, justifyContent: 'center', alignItems: 'center' },
-  popupBtnVertical: { width: '100%', height: 50, borderRadius: 100, justifyContent: 'center', alignItems: 'center', marginBottom: 12 },
-  successSnackbar: { position: 'absolute', left: 16, right: 16, height: 56, borderRadius: 16, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, zIndex: 9999, shadowColor: '#000', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.25, shadowRadius: 10, elevation: 12 }
+  popupBtnRow: { flex: 1, height: 50, borderRadius: 16, justifyContent: 'center', alignItems: 'center' },
+  popupBtnVertical: { width: '100%', height: 50, borderRadius: 16, justifyContent: 'center', alignItems: 'center', marginBottom: 12 },
+  successSnackbar: { position: 'absolute', left: 16, right: 16, height: 56, borderRadius: 16, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, zIndex: 9999, shadowColor: '#000', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.25, shadowRadius: 10, elevation: 12 },
+  updateOverlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: 'rgba(2, 6, 23, 0.55)' },
+  updateModalCard: { width: '100%', maxWidth: 345, borderRadius: 28, padding: 24, alignItems: 'center', borderWidth: 1, shadowColor: '#000', shadowOffset: { width: 0, height: 20 }, shadowOpacity: 0.3, shadowRadius: 30, elevation: 20 },
+  versionPill: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 100, borderWidth: 1, marginBottom: 12 },
+  versionPillText: { color: '#10B981', fontSize: 11.5, fontWeight: '800', letterSpacing: 0.5 },
+  notesBox: { width: '100%', padding: 14, borderRadius: 18, borderWidth: 1, marginBottom: 20 },
+  updatePrimaryBtn: { width: '100%', height: 52, borderRadius: 16, flexDirection: 'row', justifyContent: 'center', alignItems: 'center' },
+  updateLaterBtn: { width: '100%', paddingVertical: 12, marginTop: 6, alignItems: 'center' }
 });

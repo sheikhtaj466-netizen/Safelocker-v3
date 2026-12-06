@@ -36,6 +36,7 @@ if (!__DEV__) {
 // 🚀 FIX: Global variables define kiye taki app crash ya auto-lock conflict na ho
 global.ignoreBackgroundLock = false;
 global.isSystemAutoLock = false;
+global.copyFillGraceScreen = null;
 
 export const navigationRef = createNavigationContainerRef();
 
@@ -136,20 +137,30 @@ export default function App() {
     checkBlurSettings();
 
     const subscription = AppState.addEventListener('change', async nextAppState => {
-      
+      const prevAppState = appState.current;
+      appState.current = nextAppState; // 🚀 Turant update — Android double-event instant lock fix
+
       if (nextAppState.match(/inactive|background/)) {
-        if (!global.ignoreBackgroundLock && global.activeFlow !== 'IMPORT_FLOW') {
-            // 🚀 SECURITY FIRST: Recent apps me screen turant blur hogi, par key tabhi hategi jab app lock hoga!
-            setAppIsInactive(true);
-            backgroundTime.current = Date.now();
+        if (!backgroundTime.current) {
+          backgroundTime.current = Date.now();
         }
-      } else {
-        checkBlurSettings(); 
-        setTimeout(() => setAppIsInactive(false), 150);
+        if (!global.ignoreBackgroundLock && global.activeFlow !== 'IMPORT_FLOW') {
+          setAppIsInactive(true);
+        }
+        return;
       }
 
-      if (appState.current.match(/inactive|background/) && nextAppState === 'active') {
-        
+      if (nextAppState === 'active') {
+        checkBlurSettings();
+        setTimeout(() => setAppIsInactive(false), 150);
+
+        if (!prevAppState.match(/inactive|background/)) {
+          return;
+        }
+
+        const leftAt = backgroundTime.current;
+        backgroundTime.current = null;
+
         const isCurrentlyLocked = () => {
           if (!navigationRef.isReady()) return true;
           const routeName = navigationRef.getCurrentRoute()?.name;
@@ -157,57 +168,80 @@ export default function App() {
         };
 
         const forceLock = () => {
-           global.isSystemAutoLock = true;
-           setIsForceLocked(true);
-           // 🛡️ Lock hote hi Vault Key aur decrypted filenames dono RAM se clear honge
-           clearActiveVaultKey();
-           clearFileStorageCache();
-           try {
-             if (navigationRef.isReady()) {
-               const currentRoute = navigationRef.getCurrentRoute();
-               if (currentRoute && currentRoute.name !== 'Lock') {
-                 navigationRef.reset({ index: 0, routes: [{ name: 'Lock' }] });
-               }
-             }
-           } catch (error) {
-             console.log("Navigation error bach gaya!");
-           }
-           setTimeout(() => {
-             setIsForceLocked(false);
-             global.isSystemAutoLock = false;
-           }, 500);
-        };
-
-        if (!global.ignoreBackgroundLock && global.activeFlow !== 'IMPORT_FLOW') {
-            if (!backgroundTime.current) {
-              forceLock();
-            } else {
-              const timeAwaySeconds = (Date.now() - backgroundTime.current) / 1000;
-              const settings = await getSettings();
-              let timeLimit = 120; 
-              
-              if (settings?.autoLockTimer === '30 sec') timeLimit = 30;
-              if (settings?.autoLockTimer === '1 min') timeLimit = 60;
-              if (settings?.autoLockTimer === '2 min') timeLimit = 120;
-              if (settings?.autoLockTimer === '5 min') timeLimit = 300;
-              if (settings?.autoLockTimer === '10 min') timeLimit = 600;
-
-              if (settings?.lockOnExit || timeAwaySeconds >= timeLimit || timeAwaySeconds < 0) {
-                forceLock();
-              } else if (!isCurrentlyLocked()) {
-                // 🚀 Sirf unlocked state me hi vault key RAM me restore karo
-                await ensureVaultKey();
+          global.isSystemAutoLock = true;
+          global.copyFillGraceScreen = null;
+          setIsForceLocked(true);
+          // 🛡️ Lock hote hi Vault Key aur decrypted filenames dono RAM se clear honge
+          clearActiveVaultKey();
+          clearFileStorageCache();
+          try {
+            if (navigationRef.isReady()) {
+              const currentRoute = navigationRef.getCurrentRoute();
+              if (currentRoute && currentRoute.name !== 'Lock') {
+                navigationRef.reset({ index: 0, routes: [{ name: 'Lock' }] });
               }
             }
-        } else if (!isCurrentlyLocked()) {
-            await ensureVaultKey();
+          } catch (error) {
+            console.log("Navigation error bach gaya!");
+          }
+          setTimeout(() => {
+            setIsForceLocked(false);
+            global.isSystemAutoLock = false;
+          }, 500);
+        };
+
+        if (global.ignoreBackgroundLock || global.activeFlow === 'IMPORT_FLOW') {
+          if (!isCurrentlyLocked()) await ensureVaultKey();
+          setTimeout(() => { global.ignoreBackgroundLock = false; }, 500);
+          return;
         }
-        
-        backgroundTime.current = null;
-        setTimeout(() => { global.ignoreBackgroundLock = false; }, 500);
-      } 
-      
-      appState.current = nextAppState;
+
+        if (!leftAt) {
+          if (!isCurrentlyLocked()) await ensureVaultKey();
+          return;
+        }
+
+        const timeAwaySeconds = (Date.now() - leftAt) / 1000;
+        const currentRouteName = navigationRef.isReady()
+          ? (navigationRef.getCurrentRoute()?.name || '')
+          : '';
+
+        // 🛡️ Sirf Add/Edit Form aur Entry Details screen par 30-second grace window
+        const isCopyFillGraceScreen = Boolean(global.copyFillGraceScreen) || [
+          'Form',
+          'FormScreen',
+          'AddEntry',
+          'EntryDetail',
+          'EntryDetailScreen',
+          'EntryDetails',
+          'Detail',
+          'Details',
+          'DetailScreen',
+        ].includes(currentRouteName);
+
+        if (isCopyFillGraceScreen) {
+          if (timeAwaySeconds >= 30 || timeAwaySeconds < 0) {
+            forceLock();
+          } else if (!isCurrentlyLocked()) {
+            await ensureVaultKey();
+          }
+          return;
+        }
+
+        const settings = await getSettings();
+        let timeLimit = 120;
+        if (settings?.autoLockTimer === '30 sec') timeLimit = 30;
+        if (settings?.autoLockTimer === '1 min') timeLimit = 60;
+        if (settings?.autoLockTimer === '2 min') timeLimit = 120;
+        if (settings?.autoLockTimer === '5 min') timeLimit = 300;
+        if (settings?.autoLockTimer === '10 min') timeLimit = 600;
+
+        if (settings?.lockOnExit || timeAwaySeconds >= timeLimit || timeAwaySeconds < 0) {
+          forceLock();
+        } else if (!isCurrentlyLocked()) {
+          await ensureVaultKey();
+        }
+      }
     });
 
     return () => subscription.remove();

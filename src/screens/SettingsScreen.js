@@ -18,11 +18,12 @@ import * as Clipboard from 'expo-clipboard';
 import { BlurView } from 'expo-blur'; 
 import AsyncStorage from '@react-native-async-storage/async-storage'; 
 import Svg, { Circle } from 'react-native-svg';
+import appConfig from '../../app.json';
 import { ThemeContext } from '../ThemeContext'; 
 import PremiumGuideModal from '../components/PremiumGuideModal';
 
 import { 
-  getActiveVaultKey, getSettings, updateSetting, getRecoveryEmail, getMasterPin, saveMasterPin, 
+  getActiveVaultKey, clearActiveVaultKey, getSettings, updateSetting, getRecoveryEmail, getMasterPin, saveMasterPin, 
   getRecoveryCode, saveRecoveryCode, getFakePin, saveFakePin, getEmailVerified, clearAllData,
   getSessionMode, getCurrentDeviceId, getSecurityState, updateSecurityState, clearSecurityState, logActivity,
   getLockProfile, saveLockProfile, getColorHistory, saveColorHistory
@@ -34,6 +35,26 @@ import { StorageAccessFramework } from 'expo-file-system/legacy';
 
 const API_BASE_URL = 'https://safelockers.sheikhtaj3010.workers.dev';
 const APP_API_SECRET = process.env.EXPO_PUBLIC_API_SECRET || '';
+
+const CURRENT_APP_VERSION = appConfig?.expo?.version || '3.0.0';
+const OFFICIAL_PORTAL_URL = 'https://sheikhtaj466-netizen.github.io/Safelocker-v3';
+const VERSION_CHECK_URLS = [
+  `${OFFICIAL_PORTAL_URL}/version.json`,
+  'https://raw.githubusercontent.com/sheikhtaj466-netizen/Safelocker-v3/main/version.json',
+];
+
+const isNewerVersion = (latest = '', current = '') => {
+  const lParts = String(latest).replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+  const cParts = String(current).replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+  const maxLen = Math.max(lParts.length, cParts.length);
+  for (let i = 0; i < maxLen; i++) {
+    const l = lParts[i] || 0;
+    const c = cParts[i] || 0;
+    if (l > c) return true;
+    if (l < c) return false;
+  }
+  return false;
+};
 
 const safeApiPost = async (endpoint, payload) => {
   const controller = new AbortController();
@@ -134,32 +155,99 @@ export default function SettingsScreen({ navigation }) {
   const [isAppCopied, setIsAppCopied] = useState(false);
 
   const DISPLAY_APP_LINK = "sheikhtaj466-netizen.github.io/Safelocker-v3";
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
+  const [updateCheckStatus, setUpdateCheckStatus] = useState(null); // null | 'latest' | 'available'
+  const [manualUpdateModal, setManualUpdateModal] = useState(null);
 
   const handleShareAppNative = async () => {
       try {
           global.ignoreBackgroundLock = true;
           await Share.share({
-              message: `🔒 Check out SafeLocker v3.0! The military-grade offline vault to secure your passwords, photos, and files:\n\nhttps://${DISPLAY_APP_LINK}`,
-              title: "Download SafeLocker v3.0"
+              message: `🔒 Check out SafeLocker v${CURRENT_APP_VERSION}! The military-grade offline vault to secure your passwords, photos, and files:\n\n${OFFICIAL_PORTAL_URL}`,
+              title: `Download SafeLocker v${CURRENT_APP_VERSION}`
           });
           setTimeout(() => { global.ignoreBackgroundLock = false; }, 1500);
       } catch (error) { global.ignoreBackgroundLock = false; }
   };
 
   const handleCopyAppLink = async () => {
-      await Clipboard.setStringAsync(`https://${DISPLAY_APP_LINK}`);
+      await Clipboard.setStringAsync(OFFICIAL_PORTAL_URL);
       setIsAppCopied(true);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setTimeout(() => setIsAppCopied(false), 2000);
   };
 
-  const handleOpenAppWeb = () => {
+  const handleOpenAppWeb = (customUrl = OFFICIAL_PORTAL_URL) => {
       global.ignoreBackgroundLock = true;
-      Linking.openURL(`https://${DISPLAY_APP_LINK}`).catch(() => {
+      Linking.openURL(customUrl || OFFICIAL_PORTAL_URL).catch(() => {
           showToast("Failed to open browser", "alert-triangle", "#EF4444");
       }).finally(() => {
           setTimeout(() => { global.ignoreBackgroundLock = false; }, 1500);
       });
+  };
+
+  const handleCheckForUpdates = async () => {
+      if (isCheckingUpdate) return;
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      setIsCheckingUpdate(true);
+
+      let data = null;
+      let lastErrorType = 'NETWORK';
+
+      for (const baseUrl of VERSION_CHECK_URLS) {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 6000);
+          try {
+              const res = await fetch(`${baseUrl}?t=${Date.now()}`, {
+                  headers: { 'Cache-Control': 'no-cache' },
+                  signal: controller.signal,
+              });
+              clearTimeout(timeoutId);
+
+              if (!res.ok) {
+                  lastErrorType = res.status === 404 ? 'NOT_FOUND' : 'SERVER';
+                  continue;
+              }
+
+              const parsed = await res.json();
+              if (parsed?.latestVersion) {
+                  data = parsed;
+                  break;
+              }
+              lastErrorType = 'INVALID';
+          } catch (err) {
+              clearTimeout(timeoutId);
+              lastErrorType = err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK';
+          }
+      }
+
+      setIsCheckingUpdate(false);
+
+      if (!data) {
+          if (lastErrorType === 'NOT_FOUND') {
+              showToast('Update file not published on server yet.', 'alert-circle', '#F59E0B');
+          } else if (lastErrorType === 'TIMEOUT') {
+              showToast('Update check timed out. Try again.', 'clock', '#F59E0B');
+          } else if (lastErrorType === 'SERVER' || lastErrorType === 'INVALID') {
+              showToast('Update server error. Please try again later.', 'alert-triangle', '#F59E0B');
+          } else {
+              showToast('No internet connection to check updates.', 'wifi-off', '#F59E0B');
+          }
+          return;
+      }
+
+      if (isNewerVersion(data.latestVersion, CURRENT_APP_VERSION)) {
+          setUpdateCheckStatus('available');
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          setManualUpdateModal({
+              latestVersion: String(data.latestVersion),
+              downloadUrl: data.downloadUrl || OFFICIAL_PORTAL_URL,
+              notes: Array.isArray(data.notes) ? data.notes : [],
+          });
+      } else {
+          setUpdateCheckStatus('latest');
+          showToast(`You're on the latest version (v${CURRENT_APP_VERSION})`, 'check-circle', '#10B981');
+      }
   };
   const insets = useSafeAreaInsets();
   const [guideModalVisible, setGuideModalVisible] = useState(false);
@@ -288,13 +376,18 @@ export default function SettingsScreen({ navigation }) {
 
   const toastTranslateY = useRef(new Animated.Value(100)).current;
   const toastOpacity = useRef(new Animated.Value(0)).current;
+  const toastTimerRef = useRef(null);
   const [toastData, setToastData] = useState({ visible: false, message: '', icon: 'check-circle', color: primaryColor });
-    const [showRestoreInstructions, setShowRestoreInstructions] = useState(false);
+  const [showRestoreInstructions, setShowRestoreInstructions] = useState(false);
 
   const [resetStep, setResetStep] = useState(0); 
   const [isWiping, setIsWiping] = useState(false);
   const [wipeStatusText, setWipeStatusText] = useState('');
   const successAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    return () => { if (toastTimerRef.current) clearTimeout(toastTimerRef.current); };
+  }, []);
 
   // Masking Helper Function
   const maskEmailString = (emailStr) => {
@@ -307,16 +400,17 @@ export default function SettingsScreen({ navigation }) {
   };
 
   const showToast = (message, icon = 'check-circle', color = primaryColor) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToastData({ visible: true, message, icon, color });
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    Haptics.notificationAsync(color === '#EF4444' ? Haptics.NotificationFeedbackType.Error : Haptics.NotificationFeedbackType.Success);
     Animated.parallel([
       Animated.spring(toastTranslateY, { toValue: 0, friction: 8, tension: 40, useNativeDriver: true }),
       Animated.timing(toastOpacity, { toValue: 1, duration: 200, useNativeDriver: true })
     ]).start();
-    setTimeout(() => {
+    toastTimerRef.current = setTimeout(() => {
       Animated.parallel([
-        Animated.timing(toastTranslateY, { toValue: 100, duration: 300, useNativeDriver: true }),
-        Animated.timing(toastOpacity, { toValue: 0, duration: 250, useNativeDriver: true })
+        Animated.timing(toastTranslateY, { toValue: 100, duration: 280, useNativeDriver: true }),
+        Animated.timing(toastOpacity, { toValue: 0, duration: 220, useNativeDriver: true })
       ]).start(() => setToastData(prev => ({ ...prev, visible: false })));
     }, 2500); 
   };
@@ -745,8 +839,13 @@ export default function SettingsScreen({ navigation }) {
       setIsImportLoading(false);
       if (data.success) {
         setImportStep('OTP'); Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success); setTimeout(() => importOtpInputRef.current?.focus(), 500);
-      } else { Alert.alert('Error', data.message); }
-    } catch (e) { setIsImportLoading(false); Alert.alert('Network Error', 'Ensure backend is running.'); }
+      } else {
+        showSmartError('OTP Error', data.message || 'Could not send verification code.', { targetModal: 'IMPORT' });
+      }
+    } catch (e) {
+      setIsImportLoading(false);
+      showSmartError('Network Error', 'Unable to reach security server. Please check your internet connection.', { targetModal: 'IMPORT' });
+    }
   };
 
   // 🚀 SMART CHECK: Agar vault khali hai, toh "Replace/Merge" popup mat dikhao!
@@ -903,7 +1002,8 @@ export default function SettingsScreen({ navigation }) {
               {value === 'unverified' && !requiredBadge && <View style={[styles.badge, { backgroundColor: isDark ? '#450A0A' : '#FFEAEA' }]}><Text style={[styles.badgeText, { color: '#EF4444' }]}>Not set</Text></View>}
               {value === 'pending' && !requiredBadge && <View style={[styles.badge, { backgroundColor: isDark ? '#422006' : '#FFF4EA' }]}><Text style={[styles.badgeText, { color: '#F39C12' }]}>Verify</Text></View>}
               {value === 'Active' && !requiredBadge && <View style={[styles.badge, { backgroundColor: isDark ? '#064E3B' : '#EAFBF3' }]}><Text style={[styles.badgeText, { color: '#2ECC71' }]}>Active</Text></View>}
-              {typeof value === 'string' && !['verified','unverified','pending','Active'].includes(value) && <Text style={[styles.rowValue, { color: isDark ? '#94A3B8' : '#64748B' }]}>{value}</Text>}
+              {value === 'Update' && !requiredBadge && <View style={[styles.badge, { backgroundColor: isDark ? 'rgba(16, 185, 129, 0.16)' : '#ECFDF5' }]}><Text style={[styles.badgeText, { color: '#10B981' }]}>Update</Text></View>}
+              {typeof value === 'string' && !['verified','unverified','pending','Active','Update'].includes(value) && <Text style={[styles.rowValue, { color: isDark ? '#94A3B8' : '#64748B' }]}>{value}</Text>}
               {type === 'chevron' && <Feather name="chevron-right" size={20} color={isDark ? '#475569' : '#CBD5E1'} />}
               {type === 'toggle' && <Switch trackColor={{ false: isDark ? "#334155" : "#E2E8F0", true: primaryColor + "80" }} thumbColor={state ? primaryColor : (isDark ? "#94A3B8" : "#FFFFFF")} onValueChange={handlePress} value={!!state} disabled={isLimited && disableInLimited} style={{ transform: [{ scale: 0.9 }] }} />}
             </>
@@ -1025,12 +1125,11 @@ export default function SettingsScreen({ navigation }) {
           {showAllPrivacy && (
             <>
               <SettingRow theme="privacy" icon="layers" title="Blur app in recents" type="toggle" state={settings.blurRecents ?? true} onToggle={(v) => handleToggle('blurRecents', v)} />
-              <SettingRow theme="privacy" icon="clipboard" title="Clipboard auto-clear" type="toggle" state={settings.clipboardClear ?? true} onToggle={(v) => handleToggle('clipboardClear', v)} />
               <SettingRow theme="privacy" icon="bell-off" title="Hide sensitive notifications" type="toggle" state={settings.hideNotifs ?? true} onToggle={(v) => handleToggle('hideNotifs', v)} isLast />
             </>
           )}
           <TouchableOpacity style={[styles.expandBtn, { borderTopColor: isDark ? '#1E293B' : '#F1F5F9' }]} onPress={() => setShowAllPrivacy(!showAllPrivacy)}>
-             <Text style={[styles.expandBtnText, { color: primaryColor }]}>{showAllPrivacy ? 'Show less' : 'Show 3 more'}</Text>
+             <Text style={[styles.expandBtnText, { color: primaryColor }]}>{showAllPrivacy ? 'Show less' : 'Show 2 more'}</Text>
           </TouchableOpacity>
         </View>
 
@@ -1048,14 +1147,46 @@ export default function SettingsScreen({ navigation }) {
         <View style={[styles.card, { backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderColor: isDark ? '#1E293B' : '#E2E8F0', borderWidth: 1 }]}>
           <SettingRow theme="appearance" icon="moon" title="Dark mode" type="toggle" state={isDark} onToggle={(v) => handleToggle('darkMode', v)} />
           <SettingRow theme="appearance" icon="aperture" title="Accent color" subtitle={accentName || 'System Default'} onPress={openColorPicker} />
-          <SettingRow theme="appearance" icon="wind" title="Motion effects" type="toggle" state={settings.motionEffects ?? true} onToggle={(v) => handleToggle('motionEffects', v)} />
-          <SettingRow theme="about" icon="user" title="Developer" subtitle="Shaik Taj • SafeLocker v3.0" onPress={() => navigation.navigate('Developer')} />
+          <SettingRow theme="appearance" icon="wind" title="Motion effects" type="toggle" state={settings.motionEffects ?? true} onToggle={(v) => handleToggle('motionEffects', v)} isLast />
+        </View>
+
+        <Text style={[styles.sectionTitle, { color: isDark ? '#64748B' : '#94A3B8' }]}>ABOUT & UPDATES</Text>
+        <View style={[styles.card, { backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderColor: isDark ? '#1E293B' : '#E2E8F0', borderWidth: 1 }]}>
+          <SettingRow
+            theme="about"
+            icon="refresh-cw"
+            title="Check for Updates"
+            subtitle={
+              updateCheckStatus === 'available'
+                ? 'New version available on website'
+                : updateCheckStatus === 'latest'
+                  ? `Up to date • v${CURRENT_APP_VERSION}`
+                  : `Current version v${CURRENT_APP_VERSION}`
+            }
+            value={updateCheckStatus === 'available' ? 'Update' : `v${CURRENT_APP_VERSION}`}
+            onPress={handleCheckForUpdates}
+            isLoading={isCheckingUpdate}
+          />
+          <SettingRow theme="about" icon="user" title="Developer" subtitle={`Shaik Taj • SafeLocker v${CURRENT_APP_VERSION}`} onPress={() => navigation.navigate('Developer')} />
           <SettingRow theme="about" icon="heart" title="Share SafeLocker" subtitle="Invite friends to secure their data" onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setShowShareAppModal(true); }} isLast />
         </View>
 
         <Text style={[styles.sectionTitle, { color: isDark ? '#64748B' : '#94A3B8' }]}>SESSION & DANGER ZONE</Text>
         <View style={[styles.card, { backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderColor: isDark ? '#1E293B' : '#E2E8F0', borderWidth: 1 }]}>
-          <SettingRow theme="security" icon="lock" title="Lock App Now" onPress={async () => { await logActivity('Security', 'Manual Lock', 'User manually locked the app', 'INFO'); navigation.replace('Lock'); }} />
+          <SettingRow
+            theme="security"
+            icon="lock"
+            title="Lock App Now"
+            subtitle="Clear active key & lock immediately"
+            onPress={async () => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+              await Clipboard.setStringAsync('').catch(() => {});
+              clearActiveVaultKey();
+              clearFileStorageCache();
+              await logActivity('Security', 'Manual Lock', 'User manually locked the app', 'INFO');
+              navigation.reset({ index: 0, routes: [{ name: 'Lock' }] });
+            }}
+          />
           <SettingRow theme="security" icon="clock" title="Auto-lock timer" value={settings.autoLockTimer} onPress={() => setTimerModal(true)} isLast />
         </View>
 
@@ -1088,8 +1219,8 @@ export default function SettingsScreen({ navigation }) {
           }}
       />
       {/* 🚀 FLOATING LIVE CHIP (For Export Minimize) */}
-      {isExportMinimized && (
-          <TouchableOpacity activeOpacity={0.9} onPress={() => { setIsExportMinimized(false); setExportModal(true); }} style={{ position: 'absolute', bottom: 30, left: 20, right: 20, height: 64, borderRadius: 16, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, backgroundColor: isDark ? '#1E293B' : '#FFFFFF', borderColor: isDark ? '#334155' : '#E2E8F0', borderWidth: 1, elevation: 10, shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 12, shadowOffset: {width: 0, height: 8}, zIndex: 99999 }}>
+      {isImportMinimized && (
+          <TouchableOpacity activeOpacity={0.9} onPress={() => { setIsImportMinimized(false); setImportModal(true); }} style={{ position: 'absolute', bottom: Math.max(insets.bottom + 94, 102), left: 20, right: 20, height: 64, borderRadius: 16, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, backgroundColor: isDark ? '#1E293B' : '#FFFFFF', borderColor: isDark ? '#334155' : '#E2E8F0', borderWidth: 1, elevation: 10, shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 12, shadowOffset: {width: 0, height: 8}, zIndex: 99999 }}>
              <ActivityIndicator size="small" color={primaryColor} />
              <View style={{ marginLeft: 12, flex: 1 }}>
                 <Text style={{ color: isDark ? '#F8FAFC' : '#0F172A', fontWeight: '800', fontSize: 14 }}>Exporting in background...</Text>
@@ -1101,7 +1232,7 @@ export default function SettingsScreen({ navigation }) {
 
       {/* 🚀 FLOATING LIVE CHIP (For Import Minimize) */}
       {isImportMinimized && (
-          <TouchableOpacity activeOpacity={0.9} onPress={() => { setIsImportMinimized(false); setImportModal(true); }} style={{ position: 'absolute', bottom: 30, left: 20, right: 20, height: 64, borderRadius: 16, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, backgroundColor: isDark ? '#1E293B' : '#FFFFFF', borderColor: isDark ? '#334155' : '#E2E8F0', borderWidth: 1, elevation: 10, shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 12, shadowOffset: {width: 0, height: 8}, zIndex: 99999 }}>
+          <TouchableOpacity activeOpacity={0.9} onPress={() => { setIsImportMinimized(false); setImportModal(true); }} style={{ position: 'absolute', bottom: Math.max(insets.bottom + 94, 102), left: 20, right: 20, height: 64, borderRadius: 16, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, backgroundColor: isDark ? '#1E293B' : '#FFFFFF', borderColor: isDark ? '#334155' : '#E2E8F0', borderWidth: 1, elevation: 10, shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 12, shadowOffset: {width: 0, height: 8}, zIndex: 99999 }}>
              <ActivityIndicator size="small" color={primaryColor} />
              <View style={{ marginLeft: 12, flex: 1 }}>
                 <Text style={{ color: isDark ? '#F8FAFC' : '#0F172A', fontWeight: '800', fontSize: 14 }}>Restoring in background...</Text>
@@ -1488,15 +1619,11 @@ export default function SettingsScreen({ navigation }) {
                   <Text style={{fontSize: 15, color: isDark ? '#F8FAFC' : '#0F172A', fontWeight: '500'}}>Master PIN Setup</Text>
                   <View style={{flexDirection: 'row', alignItems: 'center'}}><Text style={{fontSize: 13, fontWeight: '600', color: '#10B981', marginRight: 6}}>Secured</Text><Feather name="check" size={16} color="#10B981" /></View>
                 </TouchableOpacity>
-                <TouchableOpacity style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 16, borderBottomWidth: 1, borderColor: isDark ? '#1E293B' : '#F1F5F9'}} onPress={() => { setBreakdownModal(false); setTimeout(() => { (settings?.fakePinEnabled || fakePinStatus !== 'unverified') ? Alert.alert('Already Set', 'Decoy mode is already configured and active.') : setFakePinModal(true) }, 400); }}>
+                <TouchableOpacity style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 16, borderBottomWidth: 1, borderColor: isDark ? '#1E293B' : '#F1F5F9'}} onPress={() => { setBreakdownModal(false); setTimeout(() => { (settings?.fakePinEnabled || fakePinStatus !== 'unverified') ? showToast('Decoy Mode is active & secured', 'check-circle', '#10B981') : setFakePinModal(true) }, 300); }}>
                   <Text style={{fontSize: 15, color: isDark ? '#F8FAFC' : '#0F172A', fontWeight: '500'}}>Decoy Mode</Text>
                   <View style={{flexDirection: 'row', alignItems: 'center'}}><Text style={{fontSize: 13, fontWeight: '600', color: fakePinStatus === 'verified' ? '#10B981' : primaryColor, marginRight: 6}}>{fakePinStatus === 'verified' ? 'Secured' : 'Set now'}</Text><Feather name={fakePinStatus === 'verified' ? "check" : "chevron-right"} size={16} color={fakePinStatus === 'verified' ? '#10B981' : primaryColor} /></View>
                 </TouchableOpacity>
-                <TouchableOpacity style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 16, borderBottomWidth: 1, borderColor: isDark ? '#1E293B' : '#F1F5F9'}} onPress={() => { setBreakdownModal(false); setTimeout(() => { if(emailStatus === 'verified') { Alert.alert('Already Set', 'Recovery Email is verified and secure.'); } else { navigation.navigate('EmailSetup'); } }, 400); }}>
-                  <Text style={{fontSize: 15, color: isDark ? '#F8FAFC' : '#0F172A', fontWeight: '500'}}>Recovery Email</Text>
-                  <View style={{flexDirection: 'row', alignItems: 'center'}}><Text style={{fontSize: 13, fontWeight: '600', color: emailStatus === 'verified' ? '#10B981' : primaryColor, marginRight: 6}}>{emailStatus === 'verified' ? 'Secured' : 'Set now'}</Text><Feather name={emailStatus === 'verified' ? "check" : "chevron-right"} size={16} color={emailStatus === 'verified' ? '#10B981' : primaryColor} /></View>
-                </TouchableOpacity>
-                <TouchableOpacity style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 16, borderBottomWidth: 1, borderColor: isDark ? '#1E293B' : '#F1F5F9'}} onPress={() => { setBreakdownModal(false); setTimeout(() => { if(recoveryCodeState) { openRecoveryCode(); } else { setCreateRecoveryModal(true); } }, 400); }}>
+                <TouchableOpacity style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 16, borderBottomWidth: 1, borderColor: isDark ? '#1E293B' : '#F1F5F9'}} onPress={() => { setBreakdownModal(false); setTimeout(() => { if(emailStatus === 'verified') { showToast('Recovery Email is verified & secure', 'check-circle', '#10B981'); } else { navigation.navigate('EmailSetup'); } }, 300); }}>
                   <Text style={{fontSize: 15, color: isDark ? '#F8FAFC' : '#0F172A', fontWeight: '500'}}>Recovery Code</Text>
                   <View style={{flexDirection: 'row', alignItems: 'center'}}><Text style={{fontSize: 13, fontWeight: '600', color: recoveryCodeState ? '#10B981' : primaryColor, marginRight: 6}}>{recoveryCodeState ? 'Secured' : 'Set now'}</Text><Feather name={recoveryCodeState ? "check" : "chevron-right"} size={16} color={recoveryCodeState ? '#10B981' : primaryColor} /></View>
                 </TouchableOpacity>
@@ -1849,20 +1976,20 @@ export default function SettingsScreen({ navigation }) {
           </View>
         </View>
       </Modal>
-                      <Modal visible={showShareAppModal} transparent animationType="fade" onRequestClose={() => setShowShareAppModal(false)}>
+      <Modal visible={showShareAppModal} transparent statusBarTranslucent animationType="fade" onRequestClose={() => setShowShareAppModal(false)}>
         <View style={[StyleSheet.absoluteFill, { zIndex: 120000 }]}>
           <BlurView intensity={30} tint="dark" style={[StyleSheet.absoluteFill, { justifyContent: 'center', alignItems: 'center' }]}>
             <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={() => setShowShareAppModal(false)} />
-            <View style={{ width: '88%', backgroundColor: isDark ? '#1E293B' : '#FFFFFF', borderRadius: 36, padding: 24, shadowColor: '#000', shadowOffset: {width: 0, height: 10}, shadowOpacity: 0.3, shadowRadius: 20, borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)' }}>
+            <View style={{ width: '88%', backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderRadius: 28, padding: 24, shadowColor: '#000', shadowOffset: {width: 0, height: 10}, shadowOpacity: 0.3, shadowRadius: 20, borderWidth: 1, borderColor: isDark ? '#1E293B' : '#E2E8F0' }}>
                <View style={{ alignItems: 'center', marginBottom: 20, paddingTop: 10 }}>
-                  <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: primaryColor + '15', justifyContent: 'center', alignItems: 'center', marginBottom: 16 }}>
-                      <Feather name="send" size={32} color={primaryColor} style={{ marginLeft: -4, marginTop: 2 }} />
+                  <View style={{ width: 68, height: 68, borderRadius: 24, backgroundColor: primaryColor + '15', justifyContent: 'center', alignItems: 'center', marginBottom: 16 }}>
+                      <Feather name="send" size={30} color={primaryColor} style={{ marginLeft: -3, marginTop: 2 }} />
                   </View>
                   <Text style={{ fontSize: 22, fontWeight: '900', color: isDark ? '#F8FAFC' : '#0F172A', marginBottom: 8, textAlign: 'center', letterSpacing: -0.5 }}>Share The Security</Text>
-                  <Text style={{ color: isDark ? '#94A3B8' : '#64748B', textAlign: 'center', fontSize: 14, lineHeight: 22, paddingHorizontal: 10 }}>Help your friends and family protect their digital lives with SafeLocker.</Text>
+                  <Text style={{ color: isDark ? '#94A3B8' : '#64748B', textAlign: 'center', fontSize: 14, lineHeight: 21, paddingHorizontal: 10 }}>Help your friends and family protect their digital lives with SafeLocker.</Text>
                </View>
-               <TouchableOpacity activeOpacity={0.8} onPress={handleCopyAppLink} style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: isDark ? '#0F172A' : '#F8F9FB', paddingHorizontal: 16, paddingVertical: 14, borderRadius: 20, marginBottom: 24, borderWidth: 1, borderColor: isDark ? '#334155' : '#EEF1F5' }}>
-                  <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: primaryColor + '20', justifyContent: 'center', alignItems: 'center', marginRight: 12 }}>
+               <TouchableOpacity activeOpacity={0.8} onPress={handleCopyAppLink} style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: isDark ? '#1E293B' : '#F8FAFC', paddingHorizontal: 16, paddingVertical: 14, borderRadius: 18, marginBottom: 22, borderWidth: 1, borderColor: isDark ? '#334155' : '#E2E8F0' }}>
+                  <View style={{ width: 28, height: 28, borderRadius: 10, backgroundColor: primaryColor + '20', justifyContent: 'center', alignItems: 'center', marginRight: 12 }}>
                      <Feather name="shield" size={14} color={primaryColor} />
                   </View>
                   <Text style={{ flex: 1, color: isDark ? '#F8FAFC' : '#0F172A', fontSize: 15, fontWeight: '800', letterSpacing: 0.2 }} numberOfLines={1}>SafeLocker Official</Text>
@@ -1871,7 +1998,7 @@ export default function SettingsScreen({ navigation }) {
                   </View>
                </TouchableOpacity>
                <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
-                  <TouchableOpacity onPress={handleOpenAppWeb} style={{ flex: 1, height: 54, borderRadius: 16, backgroundColor: isDark ? '#0F172A' : '#F1F5F9', justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: isDark ? '#334155' : '#E2E8F0' }}>
+                  <TouchableOpacity onPress={() => handleOpenAppWeb(OFFICIAL_PORTAL_URL)} style={{ flex: 1, height: 54, borderRadius: 16, backgroundColor: isDark ? '#1E293B' : '#F1F5F9', justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: isDark ? '#334155' : '#E2E8F0' }}>
                      <Feather name="globe" size={20} color={isDark ? '#F8FAFC' : '#0F172A'} style={{ marginBottom: 4 }} />
                      <Text style={{ color: isDark ? '#F8FAFC' : '#0F172A', fontSize: 11, fontWeight: '700' }}>Open Web</Text>
                   </TouchableOpacity>
@@ -1880,6 +2007,72 @@ export default function SettingsScreen({ navigation }) {
                      <Text style={{ color: '#FFF', fontSize: 15, fontWeight: '800' }}>Share Now</Text>
                   </TouchableOpacity>
                </View>
+            </View>
+          </BlurView>
+        </View>
+      </Modal>
+
+      {/* 🚀 MANUAL CHECK-FOR-UPDATES MODAL */}
+      <Modal
+        visible={Boolean(manualUpdateModal)}
+        transparent
+        statusBarTranslucent
+        animationType="fade"
+        onRequestClose={() => setManualUpdateModal(null)}
+      >
+        <View style={[StyleSheet.absoluteFill, { zIndex: 125000 }]}>
+          <BlurView intensity={30} tint={isDark ? 'dark' : 'light'} style={[StyleSheet.absoluteFill, { justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: 'rgba(2, 6, 23, 0.55)' }]}>
+            <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={() => setManualUpdateModal(null)} />
+            <View style={{ width: '100%', maxWidth: 345, backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderRadius: 28, padding: 24, alignItems: 'center', borderWidth: 1, borderColor: isDark ? '#1E293B' : '#E2E8F0', elevation: 20 }}>
+              <View style={{ width: 64, height: 64, borderRadius: 22, backgroundColor: primaryColor + '1A', justifyContent: 'center', alignItems: 'center', marginBottom: 14 }}>
+                <Feather name="download-cloud" size={28} color={primaryColor} />
+              </View>
+
+              <View style={{ paddingHorizontal: 12, paddingVertical: 5, borderRadius: 100, backgroundColor: 'rgba(16, 185, 129, 0.14)', borderWidth: 1, borderColor: 'rgba(16, 185, 129, 0.3)', marginBottom: 12 }}>
+                <Text style={{ color: '#10B981', fontSize: 11.5, fontWeight: '800', letterSpacing: 0.4 }}>
+                  v{CURRENT_APP_VERSION} → v{manualUpdateModal?.latestVersion}
+                </Text>
+              </View>
+
+              <Text style={{ fontSize: 21, fontWeight: '900', color: isDark ? '#F8FAFC' : '#0F172A', marginBottom: 8, textAlign: 'center' }}>
+                Update Available
+              </Text>
+              <Text style={{ color: isDark ? '#94A3B8' : '#64748B', fontSize: 13.5, textAlign: 'center', lineHeight: 20, marginBottom: 16 }}>
+                A newer SafeLocker build is ready to download from the official website.
+              </Text>
+
+              {manualUpdateModal?.notes?.length > 0 && (
+                <View style={{ width: '100%', padding: 14, borderRadius: 18, backgroundColor: isDark ? '#1E293B' : '#F8FAFC', borderWidth: 1, borderColor: isDark ? '#334155' : '#E2E8F0', marginBottom: 20 }}>
+                  <Text style={{ fontSize: 11, fontWeight: '800', color: primaryColor, letterSpacing: 0.8, marginBottom: 8 }}>WHAT'S NEW</Text>
+                  {manualUpdateModal.notes.slice(0, 4).map((note, idx) => (
+                    <View key={idx} style={{ flexDirection: 'row', alignItems: 'flex-start', marginBottom: idx === manualUpdateModal.notes.length - 1 ? 0 : 6 }}>
+                      <Feather name="check" size={13} color="#10B981" style={{ marginTop: 3, marginRight: 8 }} />
+                      <Text style={{ flex: 1, fontSize: 12.5, fontWeight: '600', color: isDark ? '#CBD5E1' : '#334155', lineHeight: 18 }}>{note}</Text>
+                    </View>
+                  ))}
+                </View>
+              )}
+
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => {
+                  const url = manualUpdateModal?.downloadUrl || OFFICIAL_PORTAL_URL;
+                  setManualUpdateModal(null);
+                  handleOpenAppWeb(url);
+                }}
+                style={{ width: '100%', height: 52, borderRadius: 16, backgroundColor: primaryColor, flexDirection: 'row', justifyContent: 'center', alignItems: 'center' }}
+              >
+                <Feather name="external-link" size={16} color="#FFFFFF" style={{ marginRight: 8 }} />
+                <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '800' }}>Update Now</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                activeOpacity={0.7}
+                onPress={() => setManualUpdateModal(null)}
+                style={{ width: '100%', paddingVertical: 12, marginTop: 6, alignItems: 'center' }}
+              >
+                <Text style={{ color: isDark ? '#94A3B8' : '#64748B', fontSize: 13.5, fontWeight: '700' }}>Maybe Later</Text>
+              </TouchableOpacity>
             </View>
           </BlurView>
         </View>

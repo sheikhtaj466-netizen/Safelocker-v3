@@ -1,7 +1,7 @@
 // File: src/screens/EntryDetailScreen.js
 import React, { useState, useContext, useEffect, useRef, useMemo } from 'react';
 import { 
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Animated, 
+  View, Text, StyleSheet, ScrollView, TouchableOpacity, Animated, 
   Linking, Modal, ActivityIndicator, FlatList, Dimensions, Image, Platform, Share, DeviceEventEmitter 
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -17,6 +17,7 @@ import { ThemeContext } from '../ThemeContext';
 import { getVaultData, saveVaultData, logActivity, getCustomTypes, loadSecureImage, ensureVaultKey } from '../utils/storage';
 import { getDB } from '../utils/database';
 import PremiumZoomViewer from '../components/PremiumZoomViewer';
+import { showAppAlert } from '../components/AppAlertModal';
 
 const { width, height } = Dimensions.get('window');
 
@@ -70,12 +71,18 @@ const isSensitiveFieldKeyOrLabel = (key = '', label = '') => {
 
 const DetailField = React.memo(({ label, value, isSecure, forceRevealAll, isNotes, isDark, themeColors, isLast, onCopySuccess }) => {
   const [revealed, setRevealed] = useState(!isSecure);
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef(null);
 
   useEffect(() => {
     if (isSecure) {
       setRevealed(forceRevealAll);
     }
   }, [forceRevealAll, isSecure]);
+
+  useEffect(() => {
+    return () => { if (copyTimerRef.current) clearTimeout(copyTimerRef.current); };
+  }, []);
 
   if (!value || String(value).trim() === '') return null;
 
@@ -87,6 +94,9 @@ const DetailField = React.memo(({ label, value, isSecure, forceRevealAll, isNote
   const copyToClip = async () => {
     await Clipboard.setStringAsync(strVal);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    setCopied(true);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopied(false), 1500);
     onCopySuccess(label);
   };
 
@@ -156,8 +166,14 @@ const DetailField = React.memo(({ label, value, isSecure, forceRevealAll, isNote
               <Feather name={revealed ? "eye-off" : "eye"} size={17} color={themeColors.primary} />
             </TouchableOpacity>
           )}
-          <TouchableOpacity onPress={copyToClip} style={[styles.iconBtn, { backgroundColor: isDark ? '#1E293B' : '#F1F5F9' }]}>
-            <Feather name="copy" size={17} color={themeColors.primary} />
+          <TouchableOpacity
+            onPress={copyToClip}
+            style={[
+              styles.iconBtn,
+              { backgroundColor: copied ? 'rgba(16, 185, 129, 0.16)' : (isDark ? '#1E293B' : '#F1F5F9') }
+            ]}
+          >
+            <Feather name={copied ? "check" : "copy"} size={17} color={copied ? "#10B981" : themeColors.primary} />
           </TouchableOpacity>
         </View>
       </View>
@@ -172,9 +188,11 @@ export default function EntryDetailScreen({ route, navigation }) {
   const [entry, setEntry] = useState(initialEntry);
   const [forceRevealAll, setForceRevealAll] = useState(false);
 
-  // 🚀 LIVE REFRESH ON EDIT RETURN
+  // 🚀 LIVE REFRESH ON EDIT RETURN + 30-SEC GRACE FLAG
   useEffect(() => {
-    const unsubscribe = navigation.addListener('focus', async () => {
+    global.copyFillGraceScreen = 'EntryDetail';
+    const unsubFocus = navigation.addListener('focus', async () => {
+      global.copyFillGraceScreen = 'EntryDetail';
       await ensureVaultKey();
       const currentData = await getVaultData();
       if (Array.isArray(currentData) && initialEntry?.id) {
@@ -182,12 +200,20 @@ export default function EntryDetailScreen({ route, navigation }) {
         if (updatedItem) setEntry(updatedItem);
       }
     });
-    return unsubscribe;
+    const unsubBlur = navigation.addListener('blur', () => {
+      if (global.copyFillGraceScreen === 'EntryDetail') global.copyFillGraceScreen = null;
+    });
+    return () => {
+      unsubFocus();
+      unsubBlur();
+      if (global.copyFillGraceScreen === 'EntryDetail') global.copyFillGraceScreen = null;
+    };
   }, [navigation, initialEntry?.id]);
 
   const [dynamicSchema, setDynamicSchema] = useState(TYPE_SCHEMAS[entry?.type] || null);
   const toastTranslateY = useRef(new Animated.Value(100)).current;
   const toastOpacity = useRef(new Animated.Value(0)).current;
+  const toastTimerRef = useRef(null);
   const [toastMessage, setToastMessage] = useState('');
 
   // 🖼️ THUMBNAIL STRIP & FULL VIEWER STATES
@@ -200,13 +226,18 @@ export default function EntryDetailScreen({ route, navigation }) {
   const [menuVisible, setMenuVisible] = useState(false);
   const [infoVisible, setInfoVisible] = useState(false);
 
+  useEffect(() => {
+    return () => { if (toastTimerRef.current) clearTimeout(toastTimerRef.current); };
+  }, []);
+
   const triggerToast = (msg) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToastMessage(msg);
     Animated.parallel([
       Animated.spring(toastTranslateY, { toValue: 0, friction: 8, tension: 40, useNativeDriver: true }),
       Animated.timing(toastOpacity, { toValue: 1, duration: 200, useNativeDriver: true })
     ]).start();
-    setTimeout(() => {
+    toastTimerRef.current = setTimeout(() => {
       Animated.parallel([
         Animated.timing(toastTranslateY, { toValue: 100, duration: 250, useNativeDriver: true }),
         Animated.timing(toastOpacity, { toValue: 0, duration: 200, useNativeDriver: true })
@@ -359,7 +390,7 @@ export default function EntryDetailScreen({ route, navigation }) {
 
   const handleDeleteRecord = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-    Alert.alert("Delete Record?", `Are you sure you want to permanently delete "${entry.title}"?`, [
+    showAppAlert("Delete Record?", `Are you sure you want to permanently delete "${entry.title}"?`, [
       { text: "Cancel", style: "cancel" }, 
       { text: "Delete", style: "destructive", onPress: async () => {
           try {
@@ -383,7 +414,7 @@ export default function EntryDetailScreen({ route, navigation }) {
             DeviceEventEmitter.emit('REFRESH_VAULT');
             navigation.goBack();
           } catch (e) {
-            Alert.alert("Error", "Could not delete record.");
+            showAppAlert("Error", "Could not delete record.");
           }
       }}
     ]);
@@ -440,7 +471,7 @@ export default function EntryDetailScreen({ route, navigation }) {
       const base64Code = currentImgUri.split(',')[1];
       if (!base64Code) throw new Error("Invalid image format.");
 
-      const tempFile = FileSystem.cacheDirectory + `SafeLocker_Attachment_${Date.now()}.jpg`;
+      const tempFile = FileSystem.cacheDirectory + `share_temp_Attachment_${Date.now()}.jpg`;
       await FileSystem.writeAsStringAsync(tempFile, base64Code, { encoding: FileSystem.EncodingType.Base64 });
       
       global.ignoreBackgroundLock = true;
@@ -451,25 +482,25 @@ export default function EntryDetailScreen({ route, navigation }) {
          const { status } = await MediaLibrary.requestPermissionsAsync(true);
          if (status !== 'granted') { 
            global.ignoreBackgroundLock = false;
-           Alert.alert("Permission Denied", "Gallery access is required to save images."); 
+           showAppAlert("Permission Denied", "Gallery access is required to save images."); 
            return; 
          }
          await MediaLibrary.saveToLibraryAsync(tempFile);
          await logActivity('Vault', 'ATTACHMENT_SAVED', `Saved an image attachment from "${entry.title}" to Gallery.`, 'WORKFLOW');
-         Alert.alert("Saved to Gallery", "Image saved to your phone's gallery.");
+         showAppAlert("Saved to Gallery", "Image saved to your phone's gallery.");
       }
       setTimeout(() => { global.ignoreBackgroundLock = false; }, 1500);
       await FileSystem.deleteAsync(tempFile, { idempotent: true }).catch(() => {});
     } catch (e) { 
       global.ignoreBackgroundLock = false;
-      Alert.alert("Export Error", e.message || "Failed to export image."); 
+      showAppAlert("Export Error", e.message || "Failed to export image."); 
     }
   };
 
   const handleShare = () => {
     setMenuVisible(false); 
     setTimeout(() => {
-      Alert.alert("Share Image", "Sharing creates a temporary decrypted copy of this image.", [
+      showAppAlert("Share Image", "Sharing creates a temporary decrypted copy of this image.", [
         { text: "Cancel", style: "cancel" }, 
         { text: "Share", onPress: () => processExport('share') }
       ]);
@@ -479,7 +510,7 @@ export default function EntryDetailScreen({ route, navigation }) {
   const handleSaveToGallery = () => {
     setMenuVisible(false); 
     setTimeout(() => {
-      Alert.alert("Save to Gallery", "Saving will place an unencrypted copy in your phone gallery.", [
+      showAppAlert("Save to Gallery", "Saving will place an unencrypted copy in your phone gallery.", [
         { text: "Cancel", style: "cancel" }, 
         { text: "Save", onPress: () => processExport('save') }
       ]);
@@ -489,7 +520,7 @@ export default function EntryDetailScreen({ route, navigation }) {
   const handleDeleteImage = () => {
     setMenuVisible(false); 
     setTimeout(() => {
-      Alert.alert("Delete this image?", "Only this attachment will be removed. Your record will remain safe.", [
+      showAppAlert("Delete this image?", "Only this attachment will be removed. Your record will remain safe.", [
         { text: "Cancel", style: "cancel" }, 
         { text: "Delete", style: "destructive", onPress: async () => {
             const targetAtt = entry.attachments[currentImageIndex];
@@ -722,7 +753,7 @@ export default function EntryDetailScreen({ route, navigation }) {
       </Animated.View>
 
       {/* 🖼️ FULL SCREEN SECURE ZOOM VIEWER */}
-      <Modal visible={viewerVisible} transparent animationType="fade" onRequestClose={handleCloseViewer}>
+      <Modal visible={viewerVisible} transparent animationType="fade" statusBarTranslucent onRequestClose={handleCloseViewer}>
         <View style={styles.viewerContainer}>
           
           <View style={styles.viewerHeader}>
@@ -780,7 +811,7 @@ export default function EntryDetailScreen({ route, navigation }) {
              <Text style={styles.viewerFooterText}>{currentImageIndex + 1} / {entry.attachments?.length || 1}</Text>
           </View>
 
-          <Modal visible={menuVisible} transparent animationType="fade" onRequestClose={() => setMenuVisible(false)}>
+          <Modal visible={menuVisible} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setMenuVisible(false)}>
              <TouchableOpacity activeOpacity={1} onPress={() => setMenuVisible(false)} style={styles.menuOverlay}>
                 <View style={[styles.menuBox, { backgroundColor: isDark ? '#1E293B' : '#FFFFFF' }]}>
                    <TouchableOpacity onPress={() => { setMenuVisible(false); setTimeout(() => setInfoVisible(true), 350); }} style={styles.menuItem}><Feather name="info" size={20} color={isDark ? '#F8FAFC' : '#0F172A'} /><Text style={[styles.menuText, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>Image Information</Text></TouchableOpacity>
@@ -792,7 +823,7 @@ export default function EntryDetailScreen({ route, navigation }) {
              </TouchableOpacity>
           </Modal>
 
-          <Modal visible={infoVisible} transparent animationType="slide" onRequestClose={() => setInfoVisible(false)}>
+          <Modal visible={infoVisible} transparent animationType="slide" statusBarTranslucent onRequestClose={() => setInfoVisible(false)}>
              <View style={styles.menuOverlay}>
                 <View style={[styles.menuBox, { width: '85%', padding: 24, alignItems: 'center', alignSelf: 'center', marginTop: 0, marginRight: 0, backgroundColor: isDark ? '#1E293B' : '#FFFFFF' }]}>
                    <Feather name="shield" size={32} color={primaryColor} style={{ marginBottom: 16 }} />
@@ -851,8 +882,8 @@ const styles = StyleSheet.create({
   metadataText: { fontSize: 12, fontWeight: '600', letterSpacing: 0.2 },
   deleteBtn: { flexDirection: 'row', paddingVertical: 16, borderRadius: 20, justifyContent: 'center', alignItems: 'center', marginBottom: 20 },
   deleteBtnText: { color: '#EF4444', fontSize: 16, fontWeight: '800', letterSpacing: 0.3 },
-  premiumToast: { position: 'absolute', bottom: 50, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', backgroundColor: '#0F172A', paddingHorizontal: 22, paddingVertical: 14, borderRadius: 100, shadowColor: '#000', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.3, shadowRadius: 20, elevation: 15, borderWidth: 1, borderColor: '#1E293B' },
-  toastText: { color: '#FFF', fontSize: 14, fontWeight: '800' },
+  premiumToast: { position: 'absolute', bottom: 44, left: 20, right: 20, flexDirection: 'row', alignItems: 'center', backgroundColor: '#0F172A', paddingHorizontal: 18, paddingVertical: 14, borderRadius: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.3, shadowRadius: 20, elevation: 15, borderWidth: 1, borderColor: '#1E293B' },
+  toastText: { flex: 1, flexShrink: 1, color: '#FFF', fontSize: 13.5, fontWeight: '800' },
 
   viewerContainer: { flex: 1, backgroundColor: '#000' },
   viewerHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: Platform.OS === 'ios' ? 50 : 25, paddingBottom: 12, paddingHorizontal: 16, backgroundColor: 'rgba(0,0,0,0.45)', zIndex: 10, position: 'absolute', width: '100%', top: 0 },

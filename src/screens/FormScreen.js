@@ -332,6 +332,22 @@ export default function FormScreen({ route, navigation }) {
   const allowLeaveRef = useRef(false);
   const isAlertOpenRef = useRef(false);
   const leftWithUnsavedRef = useRef(false);
+
+  // 🛡️ 30-sec copy-paste grace active jab tak FormScreen focus me hai
+  useEffect(() => {
+    global.copyFillGraceScreen = 'Form';
+    const unsubFocus = navigation.addListener('focus', () => {
+      global.copyFillGraceScreen = 'Form';
+    });
+    const unsubBlur = navigation.addListener('blur', () => {
+      if (global.copyFillGraceScreen === 'Form') global.copyFillGraceScreen = null;
+    });
+    return () => {
+      unsubFocus();
+      unsubBlur();
+      if (global.copyFillGraceScreen === 'Form') global.copyFillGraceScreen = null;
+    };
+  }, [navigation]);
   const initialSnapshotRef = useRef(
     buildFormSnapshot(editEntry || {}, editEntry?.customFields || [], editEntry?.attachments || [], type)
   );
@@ -411,7 +427,7 @@ export default function FormScreen({ route, navigation }) {
     return unsubscribe;
   }, [navigation, type, clearEncryptedDraft]);
 
-  // 🛡️ 2. APP MINIMIZE / CLOSE & REOPEN GUARD (Sirf Entry Likhte Waqt)
+  // 🛡️ 2. SILENT ENCRYPTED DRAFT ON APP SWITCH (30s copy-paste window smooth rahegi)
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState.match(/inactive|background/)) {
@@ -420,40 +436,11 @@ export default function FormScreen({ route, navigation }) {
           saveEncryptedDraft();
         }
       } else if (nextState === 'active') {
-        if (leftWithUnsavedRef.current && !isSavedRef.current && !allowLeaveRef.current && !global.isSystemAutoLock) {
-          leftWithUnsavedRef.current = false;
-          setTimeout(() => {
-            if (!isMountedRef.current || isSavedRef.current || allowLeaveRef.current || global.isSystemAutoLock) return;
-            if (!latestStateRef.current.isDirty || isAlertOpenRef.current) return;
-            isAlertOpenRef.current = true;
-            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-            showAppAlert(
-              'Unsaved Entry In Progress',
-              `You left the app while editing this ${type} entry. Would you like to keep editing or discard your changes?`,
-              [
-                {
-                  text: 'Keep Editing',
-                  style: 'cancel',
-                  onPress: () => { isAlertOpenRef.current = false; }
-                },
-                {
-                  text: 'Discard',
-                  style: 'destructive',
-                  onPress: async () => {
-                    isAlertOpenRef.current = false;
-                    allowLeaveRef.current = true;
-                    await clearEncryptedDraft();
-                    navigation.goBack();
-                  }
-                }
-              ]
-            );
-          }, 350);
-        }
+        leftWithUnsavedRef.current = false;
       }
     });
     return () => sub.remove();
-  }, [navigation, type, saveEncryptedDraft, clearEncryptedDraft]);
+  }, [saveEncryptedDraft]);
 
   // 🛡️ 3. ENCRYPTED DRAFT RECOVERY (Agar App Close/Kill Ho Gayi Thi Entry Likhte Waqt)
   useEffect(() => {
