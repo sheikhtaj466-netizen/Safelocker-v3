@@ -3,13 +3,13 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
-    <title>SafeLocker v3.0 | Military-Grade Offline Vault</title>
+    <title>SafeLocker v3.0.1 | Military-Grade Offline Vault</title>
     <meta name="description" content="Zero internet required. Absolute privacy. Your personal offline vault secured locally by military-grade AES-256 SQLite encryption.">
     <meta name="theme-color" content="#020617">
 
     <!-- Open Graph / Social Share Preview -->
     <meta property="og:type" content="website">
-    <meta property="og:title" content="SafeLocker v3.0 — Zero-Knowledge Offline Vault">
+    <meta property="og:title" content="SafeLocker v3.0.1 — Zero-Knowledge Offline Vault">
     <meta property="og:description" content="Store passwords, cards, photos & private documents locally with AES-256 encryption, Decoy PIN & encrypted .slbackup engine.">
 
     <!-- Tailwind CSS -->
@@ -220,8 +220,8 @@
 
                 <!-- OPTION 1: GitHub Releases (Direct Download) -->
                 <a id="githubDownloadBtn"
-                   href="https://github.com/sheikhtaj466-netizen/Safelocker-v3/releases/download/v3.0.0/Safelocker-v3.0.0.apk"
-                   download="Safelocker_v3.0.0.apk"
+                   href="https://github.com/sheikhtaj466-netizen/Safelocker-v3/releases/download/v3.0.1/SafeLocker.v3.0.1.apk"
+                   download="Safelocker_v3.0.1.apk"
                    onclick="handleDownloadClick(event, 'GITHUB')"
                    class="btn-shimmer group w-full flex items-center justify-between gap-2.5 bg-white text-slate-950 py-3.5 px-4 rounded-2xl hover:bg-violet-50 hover:scale-[1.01] transition-all duration-300 active:scale-[0.98] shadow-[0_0_28px_rgba(255,255,255,0.14)]">
 
@@ -247,7 +247,7 @@
 
                 <!-- OPTION 2: Google Drive Public Mirror -->
                 <a id="driveDownloadBtn"
-                   href="https://drive.google.com/file/d/16o6xdKjNKRneB7GpzciPeJ4LeQl27iKS/view?usp=drivesdk"
+                   href="https://drive.google.com/file/d/1XLH8Vg6CG3ENfapi0eo70_rpM2tabr01/view?usp=drivesdk"
                    target="_blank"
                    rel="noopener noreferrer"
                    onclick="handleDownloadClick(event, 'DRIVE')"
@@ -458,8 +458,8 @@
 
     <script>
         // Single Source of Truth — Verified Official Links
-        const GITHUB_RELEASE_LINK = 'https://github.com/sheikhtaj466-netizen/Safelocker-v3/releases/download/v3.0.0/Safelocker-v3.0.0.apk';
-        const GOOGLE_DRIVE_LINK = 'https://drive.google.com/file/d/16o6xdKjNKRneB7GpzciPeJ4LeQl27iKS/view?usp=drivesdk';
+        const GITHUB_RELEASE_LINK = 'https://github.com/sheikhtaj466-netizen/Safelocker-v3/releases/download/v3.0.1/SafeLocker.v3.0.1.apk';
+        const GOOGLE_DRIVE_LINK = 'https://drive.google.com/file/d/1XLH8Vg6CG3ENfapi0eo70_rpM2tabr01/view?usp=drivesdk';
 
         let activeQrSource = 'GITHUB';
         let toastTimer = null;
@@ -528,7 +528,7 @@
 
         function handleDownloadClick(e, source) {
             if (source === 'GITHUB') {
-                showToast('Downloading Safelocker_v3.apk (Direct)...');
+                showToast('Downloading Safelocker_v3.0.1.apk (Direct)...');
             } else {
                 showToast('Opening Google Drive Backup Mirror...');
             }
