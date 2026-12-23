@@ -15,7 +15,7 @@ import { getSessionMode, ensureVaultKey } from '../utils/storage';
 import { processSingleFile } from '../utils/fileStorage'; 
 import { showAppAlert } from '../components/AppAlertModal';
 
-const CURRENT_APP_VERSION = appConfig?.expo?.version || '3.0.0';
+const CURRENT_APP_VERSION = appConfig?.expo?.version || '3.0.1';
 const PORTAL_FALLBACK_URL = 'https://sheikhtaj466-netizen.github.io/Safelocker-v3';
 const VERSION_CHECK_URLS = [
   `${PORTAL_FALLBACK_URL}/version.json`,

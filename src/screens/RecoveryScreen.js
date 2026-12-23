@@ -24,6 +24,45 @@ import { CryptoEngine } from '../utils/cryptoEngine';
 const API_BASE_URL = 'https://safelockers.sheikhtaj3010.workers.dev';
 const APP_API_SECRET = process.env.EXPO_PUBLIC_API_SECRET || '';
 const CODE_LOCK_KEY = 'RECOVERY_CODE_LOCK_UNTIL';
+const OTP_SEC_KEY = 'SAFELOCKER_RECOVERY_OTP_SEC_V1';
+const MAX_OTP_ATTEMPTS = 5;
+const OTP_LOCKOUT_MS = 15 * 60 * 1000;
+const MAX_OTP_SENDS_PER_HOUR = 5;
+const OTP_COOLDOWN_STEPS = [30, 60, 120];
+
+const formatLockClock = (totalSec) => {
+  const s = Math.max(0, totalSec);
+  const mins = Math.floor(s / 60);
+  const secs = s % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+};
+
+const readOtpSecState = async () => {
+  try {
+    const raw = await AsyncStorage.getItem(OTP_SEC_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    const now = Date.now();
+    const sendHistory = Array.isArray(parsed.sendHistory)
+      ? parsed.sendHistory.filter(ts => now - ts < 3600000)
+      : [];
+    const lockUntil = parsed.lockUntil && parsed.lockUntil > now ? parsed.lockUntil : 0;
+    const resendUntil = parsed.resendUntil && parsed.resendUntil > now ? parsed.resendUntil : 0;
+    const attempts = lockUntil > 0 ? MAX_OTP_ATTEMPTS : (parsed.attempts || 0);
+    return {
+      attempts: parsed.lockUntil && parsed.lockUntil <= now ? 0 : attempts,
+      lockUntil,
+      resendUntil,
+      sendHistory,
+      consecutiveSends: sendHistory.length === 0 ? 0 : (parsed.consecutiveSends || 0)
+    };
+  } catch (e) {
+    return { attempts: 0, lockUntil: 0, resendUntil: 0, sendHistory: [], consecutiveSends: 0 };
+  }
+};
+
+const writeOtpSecState = async (state) => {
+  try { await AsyncStorage.setItem(OTP_SEC_KEY, JSON.stringify(state)); } catch (e) {}
+};
 
 const safeApiPost = async (endpoint, payload) => {
   const controller = new AbortController();
@@ -41,8 +80,8 @@ const safeApiPost = async (endpoint, payload) => {
     });
     clearTimeout(timer);
     const txt = await res.text();
-    try { return JSON.parse(txt); }
-    catch (e) { return { success: false, message: 'Server returned an invalid response.' }; }
+    try { return { ...JSON.parse(txt), status: res.status }; }
+    catch (e) { return { success: false, status: res.status, message: 'Server returned an invalid response.' }; }
   } catch (err) {
     clearTimeout(timer);
     throw new Error(err?.name === 'AbortError' ? 'Request timed out. Check your connection.' : 'Unable to reach security server.');
@@ -50,17 +89,17 @@ const safeApiPost = async (endpoint, payload) => {
 };
 
 // 🔥 SMART BOX FOR 6-DIGIT EMAIL OTP
-const SmartInputBox = ({ value, setValue, inputRef, isDark, themeColors, isError, length = 6 }) => (
-  <View style={styles.otpContainer}>
+const SmartInputBox = ({ value, setValue, inputRef, isDark, themeColors, isError, disabled = false, length = 6 }) => (
+  <View style={[styles.otpContainer, disabled && { opacity: 0.45 }]}>
     <View style={[styles.otpPressableArea, { pointerEvents: 'none' }]}>
       {Array.from({ length }).map((_, index) => {
-        const isActive = value.length === index;
+        const isActive = !disabled && value.length === index;
         const isFilled = value.length > index;
         return (
           <View key={index} style={[styles.otpDigitBox, { 
             backgroundColor: isDark ? themeColors.inputBg : '#FFFFFF', 
-            borderColor: isError ? '#EF4444' : (isActive ? themeColors.primary : (isFilled ? themeColors.primary + '60' : (isDark ? '#334155' : '#E5E7EB'))),
-            borderWidth: isError || isActive ? 2 : 1.5,
+            borderColor: disabled ? (isDark ? '#334155' : '#E2E8F0') : (isError ? '#EF4444' : (isActive ? themeColors.primary : (isFilled ? themeColors.primary + '60' : (isDark ? '#334155' : '#E5E7EB')))),
+            borderWidth: (!disabled && (isError || isActive)) ? 2 : 1.5,
           }]}>
             <Text style={[styles.otpDigitText, { color: isError ? '#EF4444' : (isDark ? '#FFF' : '#111827'), fontSize: 24 }]}>
               {value[index] || ''}
@@ -69,13 +108,14 @@ const SmartInputBox = ({ value, setValue, inputRef, isDark, themeColors, isError
         );
       })}
     </View>
-    {/* 🚀 FIX: Input fills the whole container silently to guarantee Android keyboard pops up */}
     <TextInput 
       ref={inputRef} 
+      editable={!disabled}
+      pointerEvents={disabled ? 'none' : 'auto'}
       style={[StyleSheet.absoluteFillObject, { opacity: 0 }]} 
       keyboardType="numeric" autoCapitalize="none"
       maxLength={length} value={value} 
-      onChangeText={(v) => setValue(v.replace(/[^0-9]/g, ''))} 
+      onChangeText={(v) => { if (!disabled) setValue(v.replace(/[^0-9]/g, '')); }} 
       caretHidden={true} autoCorrect={false} blurOnSubmit={false}
     />
   </View>
@@ -100,7 +140,11 @@ export default function RecoveryScreen({ navigation }) {
 
   const [isError, setIsError] = useState(false);
   const [successModalVisible, setSuccessModalVisible] = useState(false);
-  const [resendTimer, setResendTimer] = useState(30); 
+  const [resendTimer, setResendTimer] = useState(0);
+  const [otpAttempts, setOtpAttempts] = useState(0);
+  const [otpLockLeft, setOtpLockLeft] = useState(0);
+  const [otpErrorMsg, setOtpErrorMsg] = useState('');
+  const lastOtpPurposeRef = useRef(''); 
   
   // 💡 STATE FOR INFO POPUP
   // 💡 STATE FOR INFO POPUP & RESET FLOW
@@ -120,16 +164,42 @@ export default function RecoveryScreen({ navigation }) {
   const otpInputRef = useRef(null);
   const codeInputRef = useRef(null);
 
-  useEffect(() => { loadRecoveryMethods(); }, []);
-
-  // Timer Logic
-  useEffect(() => {
-    let interval;
-    if (step === 'EMAIL_OTP' && resendTimer > 0) {
-      interval = setInterval(() => setResendTimer(prev => prev - 1), 1000);
+  const syncOtpSecurityState = async () => {
+    const sec = await readOtpSecState();
+    const now = Date.now();
+    setOtpAttempts(sec.attempts);
+    setOtpLockLeft(sec.lockUntil > now ? Math.ceil((sec.lockUntil - now) / 1000) : 0);
+    setResendTimer(sec.resendUntil > now ? Math.ceil((sec.resendUntil - now) / 1000) : 0);
+    if (sec.lockUntil > now) {
+      setOtpErrorMsg('Too many failed attempts. Verification is temporarily locked.');
+    } else if (sec.attempts > 0) {
+      const rem = MAX_OTP_ATTEMPTS - sec.attempts;
+      setOtpErrorMsg(`${rem} ${rem === 1 ? 'attempt' : 'attempts'} remaining`);
+    } else {
+      setOtpErrorMsg('');
     }
+  };
+
+  useEffect(() => {
+    loadRecoveryMethods();
+    syncOtpSecurityState();
+  }, []);
+
+  useEffect(() => {
+    if (resendTimer <= 0 && otpLockLeft <= 0) return;
+    const interval = setInterval(() => {
+      setResendTimer(prev => (prev > 0 ? prev - 1 : 0));
+      setOtpLockLeft(prev => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
     return () => clearInterval(interval);
-  }, [step, resendTimer]);
+  }, [resendTimer > 0, otpLockLeft > 0]);
+
+  useEffect(() => {
+    if (otpLockLeft === 0 && otpAttempts >= MAX_OTP_ATTEMPTS) {
+      setOtpAttempts(0);
+      setOtpErrorMsg('');
+    }
+  }, [otpLockLeft]);
 
   const loadRecoveryMethods = async () => {
     const email = await getRecoveryEmail();
@@ -170,8 +240,8 @@ export default function RecoveryScreen({ navigation }) {
   };
 
   useEffect(() => {
-    if (step === 'EMAIL_OTP' && otp.length === 6 && !loading) handleVerifyOTP();
-  }, [otp]);
+    if (step === 'EMAIL_OTP' && otp.length === 6 && !loading && otpLockLeft === 0) handleVerifyOTP();
+  }, [otp, otpLockLeft]);
 
   useEffect(() => {
     if (step === 'CODE_ENTRY' && inputCode.length >= 4 && !loading) {
@@ -182,7 +252,7 @@ export default function RecoveryScreen({ navigation }) {
     }
   }, [inputCode]);
 
-   const handleSendOTP = async (purpose) => {
+  const handleSendOTP = async (purpose, isResend = false) => {
     if (!isEmailVerified || !savedEmail) {
       if (purpose === 'RESET_VAULT') {
         setResetWarningVisible(false);
@@ -191,7 +261,39 @@ export default function RecoveryScreen({ navigation }) {
       }
       return showAppAlert("Not Available", "You haven't verified a recovery email.");
     }
-    
+
+    const sec = await readOtpSecState();
+    const now = Date.now();
+
+    if (sec.lockUntil > now) {
+      const remSec = Math.ceil((sec.lockUntil - now) / 1000);
+      setOtpLockLeft(remSec);
+      setOtpAttempts(MAX_OTP_ATTEMPTS);
+      setResetWarningVisible(false);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      return showAppAlert('Verification Locked', `Too many failed OTP attempts. Please wait ${formatLockClock(remSec)} before trying again.`);
+    }
+
+    if (sec.resendUntil > now) {
+      const waitSec = Math.ceil((sec.resendUntil - now) / 1000);
+      setResendTimer(waitSec);
+      if (!isResend && lastOtpPurposeRef.current === purpose) {
+        setResetWarningVisible(false);
+        setOtpPurpose(purpose);
+        setStep('EMAIL_OTP');
+        setTimeout(() => otpInputRef.current?.focus(), 400);
+        return;
+      }
+      return showAppAlert('Please Wait', `A code was recently sent. Please wait ${waitSec}s before requesting another.`);
+    }
+
+    if (sec.sendHistory.length >= MAX_OTP_SENDS_PER_HOUR) {
+      const oldest = Math.min(...sec.sendHistory);
+      const waitMins = Math.max(1, Math.ceil((oldest + 3600000 - now) / 60000));
+      setResetWarningVisible(false);
+      return showAppAlert('Hourly Limit Reached', `For your security, max ${MAX_OTP_SENDS_PER_HOUR} OTP requests are allowed per hour. Try again in ${waitMins} min.`);
+    }
+
     setLoading(true);
     try {
       const data = await safeApiPost('/send-otp', {
@@ -199,22 +301,55 @@ export default function RecoveryScreen({ navigation }) {
         otpType: purpose === 'RESET_VAULT' ? 'VAULT_WIPE' : 'RECOVERY'
       });
       setLoading(false);
-      
+
       if (data.success) {
-        setResetWarningVisible(false); // 🚀 FIX: Popup abhi band hoga jab OTP success ho jayega!
+        const stepIdx = Math.min(sec.consecutiveSends, OTP_COOLDOWN_STEPS.length - 1);
+        const cooldownSec = OTP_COOLDOWN_STEPS[stepIdx];
+        const nextSec = {
+          ...sec,
+          resendUntil: Date.now() + cooldownSec * 1000,
+          sendHistory: [...sec.sendHistory, Date.now()],
+          consecutiveSends: sec.consecutiveSends + 1
+        };
+        await writeOtpSecState(nextSec);
+
+        lastOtpPurposeRef.current = purpose;
+        setResetWarningVisible(false);
         setOtpPurpose(purpose);
         setStep('EMAIL_OTP');
         setOtp('');
-        setResendTimer(30); 
+        setResendTimer(cooldownSec);
+        if (sec.attempts === 0) setOtpErrorMsg('');
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        setTimeout(() => otpInputRef.current?.focus(), 500); 
-      } else { showAppAlert('Error', data.message); }
-    } catch (e) { setLoading(false); showAppAlert('Network Error', e.message || 'Unable to reach security server.'); }
+        setTimeout(() => otpInputRef.current?.focus(), 500);
+      } else {
+        if (data.status === 429 && data.retryAfter) {
+          const waitSec = Number(data.retryAfter) || 60;
+          await writeOtpSecState({ ...sec, resendUntil: Date.now() + waitSec * 1000 });
+          setResendTimer(waitSec);
+        }
+        showAppAlert('Error', data.message || 'Could not send OTP.');
+      }
+    } catch (e) {
+      setLoading(false);
+      showAppAlert('Network Error', e.message || 'Unable to reach security server.');
+    }
   };
 
   const handleVerifyOTP = async () => {
-    if (otp.length !== 6) return;
-    Keyboard.dismiss(); setLoading(true);
+    if (otp.length !== 6 || loading) return;
+
+    const sec = await readOtpSecState();
+    const now = Date.now();
+    if (sec.lockUntil > now) {
+      const remSec = Math.ceil((sec.lockUntil - now) / 1000);
+      setOtpLockLeft(remSec);
+      setOtp('');
+      return;
+    }
+
+    Keyboard.dismiss();
+    setLoading(true);
     try {
       const data = await safeApiPost('/verify-otp', {
         email: savedEmail,
@@ -222,14 +357,65 @@ export default function RecoveryScreen({ navigation }) {
         otpType: otpPurpose === 'RESET_VAULT' ? 'VAULT_WIPE' : 'RECOVERY'
       });
       setLoading(false);
-      
-      if (data.success) { 
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success); 
-        // 🚀 Blueprint Logic: OTP verify hone ke baad Final Confirmation Modal kholo
-        if (otpPurpose === 'RESET_VAULT') setFinalConfirmVisible(true); else setStep('NEW_PIN'); 
-      } 
-      else { setOtp(''); triggerErrorShake(); setTimeout(() => otpInputRef.current?.focus(), 500); }
-    } catch (e) { setLoading(false); setOtp(''); triggerErrorShake(); }
+
+      if (data.success) {
+        await writeOtpSecState({
+          ...sec,
+          attempts: 0,
+          lockUntil: 0,
+          resendUntil: 0,
+          consecutiveSends: 0
+        });
+        lastOtpPurposeRef.current = '';
+        setOtpAttempts(0);
+        setOtpLockLeft(0);
+        setOtpErrorMsg('');
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        if (otpPurpose === 'RESET_VAULT') setFinalConfirmVisible(true);
+        else setStep('NEW_PIN');
+      } else {
+        setOtp('');
+        if (data.status === 429 || data.locked) {
+          const lockSec = Number(data.retryAfter) || Math.ceil(OTP_LOCKOUT_MS / 1000);
+          await writeOtpSecState({ ...sec, attempts: 0, lockUntil: Date.now() + lockSec * 1000 });
+          setOtpAttempts(MAX_OTP_ATTEMPTS);
+          setOtpLockLeft(lockSec);
+          setOtpErrorMsg(data.message || 'Too many failed attempts. Locked temporarily.');
+          await logActivity('Security', 'OTP_BRUTEFORCE_LOCK', 'Recovery OTP locked by server rate limit.', 'CRITICAL');
+          triggerErrorShake();
+          return;
+        }
+
+        const nextAttempts = sec.attempts + 1;
+        if (nextAttempts >= MAX_OTP_ATTEMPTS) {
+          const lockSec = Math.ceil(OTP_LOCKOUT_MS / 1000);
+          await writeOtpSecState({ ...sec, attempts: 0, lockUntil: Date.now() + OTP_LOCKOUT_MS });
+          setOtpAttempts(MAX_OTP_ATTEMPTS);
+          setOtpLockLeft(lockSec);
+          setOtpErrorMsg('Too many failed attempts. OTP verification locked for 15 minutes.');
+          await logActivity('Security', 'OTP_BRUTEFORCE_LOCK', '5 failed recovery OTP attempts. Locked for 15 minutes.', 'CRITICAL');
+          triggerErrorShake();
+        } else {
+          const remaining = MAX_OTP_ATTEMPTS - nextAttempts;
+          await writeOtpSecState({ ...sec, attempts: nextAttempts });
+          setOtpAttempts(nextAttempts);
+          const serverMsg = String(data.message || '').toLowerCase();
+          setOtpErrorMsg(
+            serverMsg.includes('expired')
+              ? `Code expired • ${remaining} ${remaining === 1 ? 'attempt' : 'attempts'} left`
+              : `Incorrect code • ${remaining} ${remaining === 1 ? 'attempt' : 'attempts'} remaining`
+          );
+          await logActivity('Security', 'FAILED_RECOVERY_OTP', `Invalid recovery OTP attempt (${nextAttempts}/${MAX_OTP_ATTEMPTS}).`, 'CRITICAL');
+          triggerErrorShake();
+          setTimeout(() => otpInputRef.current?.focus(), 400);
+        }
+      }
+    } catch (e) {
+      setLoading(false);
+      setOtp('');
+      setOtpErrorMsg(e.message || 'Network error. Please try again.');
+      triggerErrorShake();
+    }
   };
 
   const codeAttemptsRef = useRef(0);
@@ -315,7 +501,13 @@ export default function RecoveryScreen({ navigation }) {
        triggerErrorShake(); setNewPin(''); setConfirmPin('');
        return showAppAlert("Error", "PINs do not match.");
     }
-    
+
+    const fakePin = await getFakePin();
+    if (fakePin && newPin === fakePin) {
+      triggerErrorShake(); setNewPin(''); setConfirmPin('');
+      return showAppAlert("PIN Conflict", "Master PIN cannot match your Decoy PIN.");
+    }
+
     setLoading(true);
     try {
       const masterKey = await CryptoEngine.recoverVaultKey();
@@ -513,17 +705,20 @@ export default function RecoveryScreen({ navigation }) {
               <Text style={[styles.title, { color: isDark ? '#FFF' : '#111827' }]}>Forgot Master PIN?</Text>
               <Text style={[styles.subtitle, { color: themeColors.textLight }]}>Choose a secure method to verify your identity and restore access to your vault.</Text>
 
-              {/* 🚀 FIX: Added Loading Animation & Disabled state while sending OTP */}
-              <TouchableOpacity style={[styles.optionCard, { backgroundColor: isDark ? themeColors.card : '#FFFFFF', borderColor: isDark ? themeColors.separator : '#F3F4F6' }, (!isEmailVerified || loading) && { opacity: 0.6 }]} activeOpacity={0.7} onPress={() => handleSendOTP('RECOVER_PIN')} disabled={loading}>
-                <View style={[styles.optionIcon, { backgroundColor: primaryColor + '15' }]}><Feather name="mail" size={24} color={primaryColor} /></View>
+              <TouchableOpacity style={[styles.optionCard, { backgroundColor: isDark ? themeColors.card : '#FFFFFF', borderColor: otpLockLeft > 0 ? 'rgba(239, 68, 68, 0.35)' : (isDark ? themeColors.separator : '#F3F4F6') }, (!isEmailVerified || loading) && { opacity: 0.6 }]} activeOpacity={0.7} onPress={() => handleSendOTP('RECOVER_PIN')} disabled={loading}>
+                <View style={[styles.optionIcon, { backgroundColor: otpLockLeft > 0 ? 'rgba(239, 68, 68, 0.14)' : primaryColor + '15' }]}><Feather name={otpLockLeft > 0 ? "lock" : "mail"} size={24} color={otpLockLeft > 0 ? '#EF4444' : primaryColor} /></View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.optionTitle, { color: isDark ? '#FFF' : '#111827' }]}>Email Recovery</Text>
-                  <Text style={[styles.optionSub, { color: themeColors.textLight }]}>{isEmailVerified ? (loading ? 'Sending OTP...' : `Send OTP to ${getMaskedEmail(savedEmail)}`) : 'Not setup'}</Text>
+                  <Text style={[styles.optionSub, { color: otpLockLeft > 0 ? '#EF4444' : themeColors.textLight }]}>
+                    {otpLockLeft > 0
+                      ? `Locked for ${formatLockClock(otpLockLeft)}`
+                      : (isEmailVerified ? (loading ? 'Sending OTP...' : `Send OTP to ${getMaskedEmail(savedEmail)}`) : 'Not setup')}
+                  </Text>
                 </View>
                 {loading ? (
                   <ActivityIndicator size="small" color={primaryColor} />
                 ) : (
-                  <Feather name="chevron-right" size={20} color={themeColors.textLight} />
+                  <Feather name={otpLockLeft > 0 ? "clock" : "chevron-right"} size={20} color={otpLockLeft > 0 ? '#EF4444' : themeColors.textLight} />
                 )}
               </TouchableOpacity>
 
@@ -548,44 +743,87 @@ export default function RecoveryScreen({ navigation }) {
           {/* OTP SCREEN */}
           {step === 'EMAIL_OTP' && (
             <View style={styles.content}>
-              <View style={[styles.iconCircle, { backgroundColor: otpPurpose === 'RESET_VAULT' ? '#FEF2F2' : primaryColor + '15' }]}>
-                <Feather name={otpPurpose === 'RESET_VAULT' ? "alert-triangle" : "shield"} size={36} color={otpPurpose === 'RESET_VAULT' ? "#EF4444" : primaryColor} />
+              <View style={[styles.iconCircle, { backgroundColor: (otpLockLeft > 0 || otpPurpose === 'RESET_VAULT') ? 'rgba(239, 68, 68, 0.14)' : primaryColor + '15' }]}>
+                <Feather name={otpLockLeft > 0 ? "lock" : (otpPurpose === 'RESET_VAULT' ? "alert-triangle" : "shield")} size={36} color={(otpLockLeft > 0 || otpPurpose === 'RESET_VAULT') ? "#EF4444" : primaryColor} />
               </View>
               
-              <Text style={[styles.title, { color: isDark ? '#FFF' : '#111827' }]}>Verify Email</Text>
-              <Text style={[styles.subtitle, { color: themeColors.textLight }]}>Code sent to {getMaskedEmail(savedEmail)}</Text>
+              <Text style={[styles.title, { color: isDark ? '#FFF' : '#111827' }]}>
+                {otpLockLeft > 0 ? 'Verification Locked' : 'Verify Identity'}
+              </Text>
+              <Text style={[styles.subtitle, { color: themeColors.textLight, marginBottom: 22 }]}>
+                {otpLockLeft > 0
+                  ? 'Too many incorrect attempts detected. Access is paused to protect your vault.'
+                  : `Enter the 6-digit code sent to ${getMaskedEmail(savedEmail)}`}
+              </Text>
               
-              <Animated.View style={{ width: '100%', transform: [{ translateX: shakeAnim }], marginBottom: 16 }}>
-                <SmartInputBox value={otp} setValue={setOtp} inputRef={otpInputRef} isDark={isDark} themeColors={themeColors} isError={isError} length={6} />
+              <Animated.View style={{ width: '100%', transform: [{ translateX: shakeAnim }], marginBottom: 12 }}>
+                <SmartInputBox value={otp} setValue={setOtp} inputRef={otpInputRef} isDark={isDark} themeColors={themeColors} isError={isError} disabled={otpLockLeft > 0} length={6} />
               </Animated.View>
 
-              {/* 🔥 FIXED SHADOW BLEED LOGIC HERE */}
-              <TouchableOpacity 
-                style={[
-                  styles.btn, 
-                  { backgroundColor: otp.length === 6 && !loading ? primaryColor : primaryColor + '40' },
-                  (otp.length !== 6 || loading) && { elevation: 0, shadowOpacity: 0 } // Fixes Android shadow bleed
-                ]} 
-                onPress={handleVerifyOTP}
-                disabled={otp.length !== 6 || loading}
-              >
-                {loading ? <ActivityIndicator color="#FFF" /> : <Text style={[styles.btnText, (otp.length !== 6 || loading) && { opacity: 0.8 }]}>Verify & Save</Text>}
-              </TouchableOpacity>
-
-              <View style={styles.footerInfoBox}>
-                {resendTimer > 0 ? (
-                  <Text style={[styles.resendText, { color: isDark ? '#9CA3AF' : '#4B5563' }]}>Resend code in <Text style={{fontWeight: '800'}}>{resendTimer}s</Text></Text>
-                ) : (
-                  <TouchableOpacity onPress={() => handleSendOTP(otpPurpose)}>
-                    <Text style={[styles.resendActiveText, { color: primaryColor }]}>Resend Code</Text>
-                  </TouchableOpacity>
-                )}
-                
-                <View style={styles.spamNoteRow}>
-                  <Feather name="info" size={14} color={isDark ? '#9CA3AF' : '#9CA3AF'} style={{ marginTop: 2 }} />
-                  <Text style={[styles.spamNoteText, { color: isDark ? '#9CA3AF' : '#9CA3AF' }]}>Not in your inbox? Please check your spam folder.</Text>
+              {otpLockLeft > 0 ? (
+                <View style={[styles.lockBannerCard, { backgroundColor: isDark ? 'rgba(239, 68, 68, 0.12)' : '#FEF2F2', borderColor: isDark ? 'rgba(239, 68, 68, 0.35)' : '#FECACA' }]}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+                    <Feather name="shield-off" size={16} color="#EF4444" style={{ marginRight: 8 }} />
+                    <Text style={{ fontSize: 13, fontWeight: '800', color: '#EF4444', letterSpacing: 0.3 }}>SECURITY COOLDOWN ACTIVE</Text>
+                  </View>
+                  <Text style={{ fontSize: 28, fontWeight: '900', color: isDark ? '#F8FAFC' : '#0F172A', letterSpacing: 2, marginVertical: 4, fontVariant: ['tabular-nums'] }}>
+                    {formatLockClock(otpLockLeft)}
+                  </Text>
+                  <Text style={{ fontSize: 12, fontWeight: '600', color: isDark ? '#94A3B8' : '#64748B', textAlign: 'center' }}>
+                    Wait for timer to finish or use your offline Recovery Code.
+                  </Text>
+                  {otpPurpose !== 'RESET_VAULT' && (
+                    <TouchableOpacity onPress={() => { setStep('CODE_ENTRY'); setTimeout(() => codeInputRef.current?.focus(), 400); }} style={{ marginTop: 12, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 100, backgroundColor: isDark ? '#1E293B' : '#FFFFFF', borderWidth: 1, borderColor: isDark ? '#334155' : '#E2E8F0' }}>
+                      <Text style={{ fontSize: 12.5, fontWeight: '800', color: primaryColor }}>Use Offline Recovery Code →</Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
-              </View>
+              ) : (
+                <>
+                  {otpErrorMsg !== '' && (
+                    <View style={[styles.attemptPill, {
+                      backgroundColor: (MAX_OTP_ATTEMPTS - otpAttempts) <= 1 ? 'rgba(239, 68, 68, 0.12)' : 'rgba(245, 158, 11, 0.12)',
+                      borderColor: (MAX_OTP_ATTEMPTS - otpAttempts) <= 1 ? 'rgba(239, 68, 68, 0.35)' : 'rgba(245, 158, 11, 0.35)'
+                    }]}>
+                      <Feather name="alert-circle" size={14} color={(MAX_OTP_ATTEMPTS - otpAttempts) <= 1 ? '#EF4444' : '#F59E0B'} style={{ marginRight: 7 }} />
+                      <Text style={{ fontSize: 12.5, fontWeight: '800', color: (MAX_OTP_ATTEMPTS - otpAttempts) <= 1 ? '#EF4444' : '#D97706' }}>
+                        {otpErrorMsg}
+                      </Text>
+                    </View>
+                  )}
+
+                  <TouchableOpacity 
+                    style={[
+                      styles.btn, 
+                      { backgroundColor: otp.length === 6 && !loading ? primaryColor : primaryColor + '40', marginTop: 6 },
+                      (otp.length !== 6 || loading) && { elevation: 0, shadowOpacity: 0 }
+                    ]} 
+                    onPress={handleVerifyOTP}
+                    disabled={otp.length !== 6 || loading}
+                  >
+                    {loading ? <ActivityIndicator color="#FFF" /> : (
+                      <Text style={[styles.btnText, (otp.length !== 6 || loading) && { opacity: 0.8 }]}>
+                        {otpPurpose === 'RESET_VAULT' ? 'Verify & Continue' : 'Verify Identity'}
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+
+                  <View style={styles.footerInfoBox}>
+                    {resendTimer > 0 ? (
+                      <Text style={[styles.resendText, { color: isDark ? '#9CA3AF' : '#4B5563' }]}>Resend code in <Text style={{ fontWeight: '800', fontVariant: ['tabular-nums'] }}>{resendTimer}s</Text></Text>
+                    ) : (
+                      <TouchableOpacity disabled={loading} onPress={() => handleSendOTP(otpPurpose, true)}>
+                        <Text style={[styles.resendActiveText, { color: primaryColor }]}>Resend Code</Text>
+                      </TouchableOpacity>
+                    )}
+                    
+                    <View style={styles.spamNoteRow}>
+                      <Feather name="info" size={14} color={isDark ? '#9CA3AF' : '#9CA3AF'} style={{ marginTop: 2 }} />
+                      <Text style={[styles.spamNoteText, { color: isDark ? '#9CA3AF' : '#9CA3AF' }]}>Not in your inbox? Please check your spam folder.</Text>
+                    </View>
+                  </View>
+                </>
+              )}
             </View>
           )}
 
@@ -716,5 +954,7 @@ const styles = StyleSheet.create({
   infoRowIcon: { marginTop: 2, marginRight: 12 },
   infoTextContainer: { flex: 1 },
   infoRowTitle: { fontSize: 15, fontWeight: '800', marginBottom: 4 },
-  infoRowSub: { fontSize: 13, lineHeight: 20, fontWeight: '500' }
+  infoRowSub: { fontSize: 13, lineHeight: 20, fontWeight: '500' },
+  attemptPill: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 100, borderWidth: 1, marginBottom: 14 },
+  lockBannerCard: { width: '100%', padding: 20, borderRadius: 24, borderWidth: 1, alignItems: 'center', marginTop: 6 }
 });

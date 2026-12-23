@@ -1,7 +1,7 @@
 // File: src/screens/EntryDetailScreen.js
 import React, { useState, useContext, useEffect, useRef, useMemo } from 'react';
 import { 
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, Animated, 
+  View, Text, StyleSheet, ScrollView, TouchableOpacity, Animated, StatusBar,
   Linking, Modal, ActivityIndicator, FlatList, Dimensions, Image, Platform, Share, DeviceEventEmitter 
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -69,7 +69,7 @@ const isSensitiveFieldKeyOrLabel = (key = '', label = '') => {
   );
 };
 
-const DetailField = React.memo(({ label, value, isSecure, forceRevealAll, isNotes, isDark, themeColors, isLast, onCopySuccess }) => {
+const DetailField = React.memo(({ label, value, isSecure, forceRevealAll, isNotes, isFirst, isDark, themeColors, isLast, onCopySuccess }) => {
   const [revealed, setRevealed] = useState(!isSecure);
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef(null);
@@ -123,13 +123,16 @@ const DetailField = React.memo(({ label, value, isSecure, forceRevealAll, isNote
     }
   };
 
+  const btnSurface = isDark ? '#162032' : '#F8FAFC';
+  const btnBorder = isDark ? '#273549' : '#E2E8F0';
+
   return (
     <View style={[
       styles.fieldContainer, 
-      isNotes && [styles.notesFieldBox, { backgroundColor: isDark ? '#162032' : '#F8FAFC', borderColor: isDark ? '#1E293B' : '#E2E8F0' }],
-      !isLast && !isNotes && { borderBottomColor: isDark ? '#1E293B' : '#F1F5F9', borderBottomWidth: 1 }
+      isNotes && [styles.notesFieldBox, { marginTop: isFirst ? 0 : 12, backgroundColor: isDark ? '#162032' : '#F8FAFC', borderColor: isDark ? '#1E293B' : '#E2E8F0' }],
+      !isLast && !isNotes && { borderBottomColor: isDark ? 'rgba(30, 41, 59, 0.85)' : '#F1F5F9', borderBottomWidth: 1 }
     ]}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 7 }}>
         {isNotes && <Feather name="align-left" size={12} color={themeColors.primary} style={{ marginRight: 6 }} />}
         <Text style={[styles.fieldLabel, { color: isNotes ? themeColors.primary : (isDark ? '#94A3B8' : '#64748B'), marginBottom: 0 }]}>
           {label}
@@ -138,7 +141,7 @@ const DetailField = React.memo(({ label, value, isSecure, forceRevealAll, isNote
 
       <View style={[styles.fieldRow, isNotes && { alignItems: 'flex-start' }]}>
         <Text 
-          selectable={revealed}
+          selectable={false}
           style={[
             styles.fieldValue, 
             { color: isDark ? '#F8FAFC' : '#0F172A' },
@@ -149,31 +152,36 @@ const DetailField = React.memo(({ label, value, isSecure, forceRevealAll, isNote
         </Text>
         <View style={styles.actionRow}>
           {isUrl && (
-            <TouchableOpacity onPress={openLink} style={[styles.iconBtn, { backgroundColor: isDark ? '#1E293B' : '#F1F5F9' }]}>
-              <Feather name="external-link" size={17} color={themeColors.primary} />
+            <TouchableOpacity activeOpacity={0.65} onPress={openLink} style={[styles.iconBtn, { backgroundColor: btnSurface, borderColor: btnBorder }]}>
+              <Feather name="external-link" size={16} color={themeColors.primary} />
             </TouchableOpacity>
           )}
           {isPhone && (
-            <TouchableOpacity onPress={dialPhone} style={[styles.iconBtn, { backgroundColor: isDark ? '#1E293B' : '#F1F5F9' }]}>
-              <Feather name="phone" size={17} color="#10B981" />
+            <TouchableOpacity activeOpacity={0.65} onPress={dialPhone} style={[styles.iconBtn, { backgroundColor: btnSurface, borderColor: btnBorder }]}>
+              <Feather name="phone" size={16} color="#10B981" />
             </TouchableOpacity>
           )}
           {isSecure && (
             <TouchableOpacity 
+              activeOpacity={0.65}
               onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setRevealed(!revealed); }} 
-              style={[styles.iconBtn, { backgroundColor: isDark ? '#1E293B' : '#F1F5F9' }]}
+              style={[styles.iconBtn, { backgroundColor: btnSurface, borderColor: btnBorder }]}
             >
-              <Feather name={revealed ? "eye-off" : "eye"} size={17} color={themeColors.primary} />
+              <Feather name={revealed ? "eye-off" : "eye"} size={16} color={themeColors.primary} />
             </TouchableOpacity>
           )}
           <TouchableOpacity
+            activeOpacity={0.65}
             onPress={copyToClip}
             style={[
               styles.iconBtn,
-              { backgroundColor: copied ? 'rgba(16, 185, 129, 0.16)' : (isDark ? '#1E293B' : '#F1F5F9') }
+              {
+                backgroundColor: copied ? 'rgba(16, 185, 129, 0.14)' : btnSurface,
+                borderColor: copied ? 'rgba(16, 185, 129, 0.45)' : btnBorder
+              }
             ]}
           >
-            <Feather name={copied ? "check" : "copy"} size={17} color={copied ? "#10B981" : themeColors.primary} />
+            <Feather name={copied ? "check" : "copy"} size={16} color={copied ? "#10B981" : themeColors.primary} />
           </TouchableOpacity>
         </View>
       </View>
@@ -211,6 +219,7 @@ export default function EntryDetailScreen({ route, navigation }) {
   }, [navigation, initialEntry?.id]);
 
   const [dynamicSchema, setDynamicSchema] = useState(TYPE_SCHEMAS[entry?.type] || null);
+  const scrollY = useRef(new Animated.Value(0)).current;
   const toastTranslateY = useRef(new Animated.Value(100)).current;
   const toastOpacity = useRef(new Animated.Value(0)).current;
   const toastTimerRef = useRef(null);
@@ -563,40 +572,108 @@ export default function EntryDetailScreen({ route, navigation }) {
   }
 
   const catVisuals = getCategoryVisuals(entry.type, isDark, primaryColor);
+  const headerBadgeLabel = entry.type
+    ? (String(entry.type).toLowerCase().includes('vault') ? entry.type : `${entry.type} Vault`)
+    : 'SafeLocker';
+
+  const headerPillOpacity = scrollY.interpolate({ inputRange: [45, 95], outputRange: [1, 0], extrapolate: 'clamp' });
+  const headerPillTranslateY = scrollY.interpolate({ inputRange: [45, 95], outputRange: [0, -8], extrapolate: 'clamp' });
+  const headerTitleOpacity = scrollY.interpolate({ inputRange: [75, 120], outputRange: [0, 1], extrapolate: 'clamp' });
+  const headerTitleTranslateY = scrollY.interpolate({ inputRange: [75, 120], outputRange: [8, 0], extrapolate: 'clamp' });
+  const headerDividerOpacity = scrollY.interpolate({ inputRange: [20, 60], outputRange: [0, 1], extrapolate: 'clamp' });
+
   const totalRenderedFields = orderedMainFields.length + validCustomFields.length + (notesFieldValue ? 1 : 0);
   let renderedCounter = 0;
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#020617' : '#F8FAFC' }]}>
       
-      {/* 🚀 FIXED HEADER WITH BACK, SHARE & EDIT BUTTONS */}
-            <View style={styles.header}>
+      {/* 🚀 FIXED DYNAMIC HEADER WITH CATEGORY PILL & SCROLL TITLE */}
+      <View style={styles.header}>
         <TouchableOpacity 
+          activeOpacity={0.75}
           onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); navigation.canGoBack() ? navigation.goBack() : navigation.navigate('MainDashboard'); }} 
           style={[styles.roundBtn, { backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderColor: isDark ? '#1E293B' : '#E2E8F0', borderWidth: 1 }]}
         >
           <Feather name="arrow-left" size={20} color={isDark ? '#F8FAFC' : '#0F172A'} />
         </TouchableOpacity>
 
-        <Text style={[styles.headerTitle, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>Details</Text>
+        <View style={styles.headerCenterBox}>
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.headerCategoryPill,
+              {
+                backgroundColor: catVisuals.bg,
+                borderColor: catVisuals.color + '35',
+                opacity: headerPillOpacity,
+                transform: [{ translateY: headerPillTranslateY }]
+              }
+            ]}
+          >
+            <Feather name={catVisuals.icon} size={13} color={catVisuals.color} />
+            <Text numberOfLines={1} style={[styles.headerCategoryText, { color: catVisuals.color }]}>
+              {headerBadgeLabel}
+            </Text>
+          </Animated.View>
+
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.headerScrollBox,
+              {
+                opacity: headerTitleOpacity,
+                transform: [{ translateY: headerTitleTranslateY }]
+              }
+            ]}
+          >
+            <Text numberOfLines={1} style={[styles.headerScrollTitle, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>
+              {entry.title}
+            </Text>
+            <Text numberOfLines={1} style={[styles.headerScrollSub, { color: isDark ? '#94A3B8' : '#64748B' }]}>
+              {entry.type || 'Custom'} • Encrypted
+            </Text>
+          </Animated.View>
+        </View>
 
         <View style={{ flexDirection: 'row', gap: 10 }}>
           <TouchableOpacity 
+            activeOpacity={0.75}
             onPress={handleShareRecord} 
             style={[styles.roundBtn, { backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderColor: isDark ? '#1E293B' : '#E2E8F0', borderWidth: 1 }]}
           >
             <Feather name="share-2" size={17} color={isDark ? '#F8FAFC' : '#0F172A'} />
           </TouchableOpacity>
           <TouchableOpacity 
+            activeOpacity={0.8}
             onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); navigation.navigate('Form', { type: entry.type, editEntry: entry }); }} 
             style={[styles.roundBtn, { backgroundColor: primaryColor, borderColor: primaryColor, borderWidth: 1 }]}
           >
             <Feather name="edit-2" size={17} color="#FFFFFF" />
           </TouchableOpacity>
         </View>
+
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.headerDivider,
+            {
+              backgroundColor: isDark ? '#1E293B' : '#E2E8F0',
+              opacity: headerDividerOpacity
+            }
+          ]}
+        />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <Animated.ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        scrollEventThrottle={16}
+        onScroll={Animated.event(
+          [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+          { useNativeDriver: true }
+        )}
+      >
         
         {/* 👑 PREMIUM HERO TITLE SECTION */}
         <View style={styles.titleSection}>
@@ -673,6 +750,7 @@ export default function EntryDetailScreen({ route, navigation }) {
               value={notesFieldValue} 
               isSecure={false} 
               isNotes={true}
+              isFirst={orderedMainFields.length === 0 && validCustomFields.length === 0}
               forceRevealAll={forceRevealAll}
               isDark={isDark} 
               themeColors={themeColors} 
@@ -734,10 +812,12 @@ export default function EntryDetailScreen({ route, navigation }) {
 
         {(entry.updatedAt || entry.date) && (
           <View style={styles.metadataContainer}>
-            <Feather name="shield" size={14} color="#10B981" style={{ marginRight: 6 }} />
-            <Text style={[styles.metadataText, { color: isDark ? '#64748B' : '#94A3B8' }]}>
-              AES-256 Encrypted • Updated {formatDate(entry.updatedAt || entry.date)}
-            </Text>
+            <View style={[styles.securityPill, { backgroundColor: isDark ? 'rgba(16, 185, 129, 0.08)' : 'rgba(16, 185, 129, 0.07)', borderColor: 'rgba(16, 185, 129, 0.22)' }]}>
+              <Feather name="shield" size={13} color="#10B981" style={{ marginRight: 6 }} />
+              <Text style={[styles.metadataText, { color: isDark ? '#94A3B8' : '#64748B' }]}>
+                AES-256 Encrypted • Updated {formatDate(entry.updatedAt || entry.date)}
+              </Text>
+            </View>
           </View>
         )}
 
@@ -745,7 +825,7 @@ export default function EntryDetailScreen({ route, navigation }) {
           <Feather name="trash-2" size={18} color="#EF4444" style={{ marginRight: 8 }} />
           <Text style={styles.deleteBtnText}>Delete Record</Text>
         </TouchableOpacity>
-      </ScrollView>
+      </Animated.ScrollView>
 
       <Animated.View style={[styles.premiumToast, { transform: [{ translateY: toastTranslateY }], opacity: toastOpacity }]} pointerEvents="none">
         <Feather name="check-circle" size={18} color="#10B981" style={{ marginRight: 10 }} />
@@ -823,9 +903,9 @@ export default function EntryDetailScreen({ route, navigation }) {
              </TouchableOpacity>
           </Modal>
 
-          <Modal visible={infoVisible} transparent animationType="slide" statusBarTranslucent onRequestClose={() => setInfoVisible(false)}>
-             <View style={styles.menuOverlay}>
-                <View style={[styles.menuBox, { width: '85%', padding: 24, alignItems: 'center', alignSelf: 'center', marginTop: 0, marginRight: 0, backgroundColor: isDark ? '#1E293B' : '#FFFFFF' }]}>
+          <Modal visible={infoVisible} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setInfoVisible(false)}>
+             <View style={[styles.menuOverlay, { justifyContent: 'center', alignItems: 'center' }]}>
+                <View style={[styles.menuBox, { width: '86%', borderRadius: 28, padding: 24, alignItems: 'center', marginTop: 0, marginRight: 0, backgroundColor: isDark ? '#0F172A' : '#FFFFFF', borderWidth: 1, borderColor: isDark ? '#1E293B' : '#E2E8F0' }]}>
                    <Feather name="shield" size={32} color={primaryColor} style={{ marginBottom: 16 }} />
                    <Text style={{ fontSize: 18, fontWeight: '800', marginBottom: 24, color: isDark ? '#F8FAFC' : '#0F172A' }}>Image Information</Text>
                    <View style={{ width: '100%', gap: 14 }}>
@@ -849,9 +929,15 @@ export default function EntryDetailScreen({ route, navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingTop: 10, paddingBottom: 12 },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingTop: 10, paddingBottom: 12, position: 'relative' },
   roundBtn: { width: 42, height: 42, borderRadius: 14, justifyContent: 'center', alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
-  headerTitle: { fontSize: 19, fontWeight: '800', letterSpacing: 0.2 },
+  headerCenterBox: { flex: 1, height: 42, marginHorizontal: 12, justifyContent: 'center', alignItems: 'flex-start' },
+  headerCategoryPill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 12, borderWidth: 1, maxWidth: '100%' },
+  headerCategoryText: { fontSize: 12.5, fontWeight: '800', letterSpacing: 0.3, flexShrink: 1 },
+  headerScrollBox: { position: 'absolute', left: 0, right: 0, justifyContent: 'center' },
+  headerScrollTitle: { fontSize: 16, fontWeight: '800', letterSpacing: -0.2 },
+  headerScrollSub: { fontSize: 11, fontWeight: '600', marginTop: 1 },
+  headerDivider: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 1 },
   scrollContent: { paddingHorizontal: 20, paddingBottom: 40 },
   
   titleSection: { alignItems: 'center', marginBottom: 22, marginTop: 8 },
@@ -861,14 +947,14 @@ const styles = StyleSheet.create({
   typeBadge: { fontSize: 11, fontWeight: '800', letterSpacing: 1 },
   revealAllPill: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 },
 
-  card: { borderRadius: 28, padding: 22, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.04, shadowRadius: 16, elevation: 3, marginBottom: 20 },
+  card: { borderRadius: 28, padding: 22, shadowColor: '#000', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.05, shadowRadius: 18, elevation: 3, marginBottom: 18 },
   fieldContainer: { paddingVertical: 15 },
-  notesFieldBox: { marginTop: 10, padding: 16, borderRadius: 18, borderWidth: 1 },
-  fieldLabel: { fontSize: 11, fontWeight: '800', marginBottom: 8, letterSpacing: 0.9, textTransform: 'uppercase' },
+  notesFieldBox: { marginTop: 12, padding: 16, borderRadius: 18, borderWidth: 1 },
+  fieldLabel: { fontSize: 11, fontWeight: '800', marginBottom: 7, letterSpacing: 1, textTransform: 'uppercase' },
   fieldRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  fieldValue: { flex: 1, fontSize: 16.5, fontWeight: '700', marginRight: 12, letterSpacing: 0.2 },
+  fieldValue: { flex: 1, fontSize: 16.5, fontWeight: '700', marginRight: 12, letterSpacing: 0.25, fontVariant: ['tabular-nums'] },
   actionRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  iconBtn: { width: 36, height: 36, borderRadius: 11, justifyContent: 'center', alignItems: 'center' },
+  iconBtn: { width: 38, height: 38, borderRadius: 12, borderWidth: 1, justifyContent: 'center', alignItems: 'center' },
 
   attachmentSectionBox: { padding: 14, borderRadius: 20, borderWidth: 1, marginTop: 14 },
   attachmentHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
@@ -878,15 +964,16 @@ const styles = StyleSheet.create({
   thumbStripImg: { width: '100%', height: '100%', resizeMode: 'cover' },
   thumbIndexBadge: { position: 'absolute', bottom: 4, right: 4, backgroundColor: 'rgba(0,0,0,0.65)', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
 
-  metadataContainer: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginBottom: 24 },
-  metadataText: { fontSize: 12, fontWeight: '600', letterSpacing: 0.2 },
+  metadataContainer: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginBottom: 20 },
+  securityPill: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 7, borderRadius: 100, borderWidth: 1 },
+  metadataText: { fontSize: 11.5, fontWeight: '700', letterSpacing: 0.2 },
   deleteBtn: { flexDirection: 'row', paddingVertical: 16, borderRadius: 20, justifyContent: 'center', alignItems: 'center', marginBottom: 20 },
-  deleteBtnText: { color: '#EF4444', fontSize: 16, fontWeight: '800', letterSpacing: 0.3 },
+  deleteBtnText: { color: '#EF4444', fontSize: 15.5, fontWeight: '800', letterSpacing: 0.3 },
   premiumToast: { position: 'absolute', bottom: 44, left: 20, right: 20, flexDirection: 'row', alignItems: 'center', backgroundColor: '#0F172A', paddingHorizontal: 18, paddingVertical: 14, borderRadius: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.3, shadowRadius: 20, elevation: 15, borderWidth: 1, borderColor: '#1E293B' },
   toastText: { flex: 1, flexShrink: 1, color: '#FFF', fontSize: 13.5, fontWeight: '800' },
 
   viewerContainer: { flex: 1, backgroundColor: '#000' },
-  viewerHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: Platform.OS === 'ios' ? 50 : 25, paddingBottom: 12, paddingHorizontal: 16, backgroundColor: 'rgba(0,0,0,0.45)', zIndex: 10, position: 'absolute', width: '100%', top: 0 },
+  viewerHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: Platform.OS === 'ios' ? 54 : (StatusBar.currentHeight || 24) + 12, paddingBottom: 12, paddingHorizontal: 16, backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 10, position: 'absolute', width: '100%', top: 0 },
   viewerIconBtn: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center' },
   viewerTitle: { color: '#FFF', fontSize: 16, fontWeight: '800', letterSpacing: 0.5 },
   viewerFooter: { position: 'absolute', bottom: Platform.OS === 'ios' ? 60 : 40, alignSelf: 'center', backgroundColor: 'rgba(15, 23, 42, 0.85)', paddingHorizontal: 24, paddingVertical: 10, borderRadius: 100 },

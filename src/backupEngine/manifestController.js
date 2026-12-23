@@ -181,7 +181,7 @@ export const prepareManifestAndQueue = async (destFolderUri, backupType, existin
 
         const newMetadata = {
             backupVersion: BACKUP_VERSION,
-            appVersion: "3.0.0",
+            appVersion: "3.0.1",
             createdAt: new Date().toISOString(),
             totalFiles: totalFiles,
             totalSizeBytes: totalSizeBytes,

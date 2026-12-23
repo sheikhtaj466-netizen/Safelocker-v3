@@ -36,7 +36,7 @@ import { StorageAccessFramework } from 'expo-file-system/legacy';
 const API_BASE_URL = 'https://safelockers.sheikhtaj3010.workers.dev';
 const APP_API_SECRET = process.env.EXPO_PUBLIC_API_SECRET || '';
 
-const CURRENT_APP_VERSION = appConfig?.expo?.version || '3.0.0';
+const CURRENT_APP_VERSION = appConfig?.expo?.version || '3.0.1';
 const OFFICIAL_PORTAL_URL = 'https://sheikhtaj466-netizen.github.io/Safelocker-v3';
 const VERSION_CHECK_URLS = [
   `${OFFICIAL_PORTAL_URL}/version.json`,
@@ -497,7 +497,7 @@ export default function SettingsScreen({ navigation }) {
 
   const loadAllData = async () => {
     // Purani installs me agar plaintext backup key save hui thi toh turant delete karo
-    AsyncStorage.removeItem('LAST_BACKUP_SECRET_KEY').catch(() => {});
+    await AsyncStorage.removeItem('LAST_BACKUP_SECRET_KEY').catch(() => {});
     const s = await getSettings(); 
     const defaultSettings = { 
       blurRecents: true, motionEffects: true, autoLockTimer: '2 min',
@@ -773,10 +773,14 @@ export default function SettingsScreen({ navigation }) {
   const executeFilePick = async () => {
     try {
       global.activeFlow = 'IMPORT_FLOW'; setIsAnalyzing(true); setAnalyzerStepText('Selecting Backup File...');
-      global.ignoreBackgroundLock = true;
-      const DocumentPicker = require('expo-document-picker');
-      const result = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true });
-      setTimeout(() => { global.ignoreBackgroundLock = false; }, 1500);
+      let result;
+      try {
+        global.ignoreBackgroundLock = true;
+        const DocumentPicker = require('expo-document-picker');
+        result = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true });
+      } finally {
+        setTimeout(() => { global.ignoreBackgroundLock = false; }, 1500);
+      }
 
       if (result.canceled || !result.assets) { setIsAnalyzing(false); await restoreLockStateSafe(); return; }
 
@@ -2087,31 +2091,45 @@ const ChangeMasterPinModal = ({ visible, onClose, isDark, themeColors, onSaveSuc
   const [tempPins, setTempPins] = useState({ current: '', new: '', confirm: '' });
   const [errorMsg, setErrorMsg] = useState('');
   const [failedTries, setFailedTries] = useState(0);
+  const [lockoutUntil, setLockoutUntil] = useState(0);
   const pinInputRef = useRef(null);
 
   useEffect(() => {
     if (visible) {
-      setPinStep(1); setTempPins({ current: '', new: '', confirm: '' }); setErrorMsg(''); setFailedTries(0);
+      setPinStep(1); setTempPins({ current: '', new: '', confirm: '' }); setErrorMsg('');
+      if (lockoutUntil && Date.now() >= lockoutUntil) {
+        setFailedTries(0);
+        setLockoutUntil(0);
+      }
       setTimeout(() => pinInputRef.current?.focus(), 300);
     }
   }, [visible]);
 
   const handleNext = async () => {
     const actualPin = await getMasterPin();
-    if (pinStep === 1) { 
-      if (failedTries >= 3) {
-        setErrorMsg('Too many wrong attempts. Close and try later.');
+    if (pinStep === 1) {
+      if (lockoutUntil && Date.now() < lockoutUntil) {
+        const secs = Math.ceil((lockoutUntil - Date.now()) / 1000);
+        setErrorMsg(`Too many wrong attempts. Try again in ${secs}s.`);
         return;
       }
-      if (tempPins.current === actualPin) { setFailedTries(0); setPinStep(2); setErrorMsg(''); } 
+      const isCooldownOver = lockoutUntil && Date.now() >= lockoutUntil;
+      if (isCooldownOver) { setFailedTries(0); setLockoutUntil(0); }
+
+      if (tempPins.current === actualPin) { setFailedTries(0); setLockoutUntil(0); setPinStep(2); setErrorMsg(''); }
       else {
-        const nextTries = failedTries + 1;
+        const nextTries = (isCooldownOver ? 0 : failedTries) + 1;
         setFailedTries(nextTries);
-        setErrorMsg(nextTries >= 3 ? '3 failed attempts. Action blocked.' : `Incorrect Current PIN! (${nextTries}/3)`);
+        if (nextTries >= 3) {
+          setLockoutUntil(Date.now() + 30000);
+          setErrorMsg('3 failed attempts. Wait 30s before trying again.');
+        } else {
+          setErrorMsg(`Incorrect Current PIN! (${nextTries}/3)`);
+        }
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
         setTempPins({...tempPins, current: ''});
       }
-    } 
+    }
     else if (pinStep === 2) { 
       if (!/^\d{4}$/.test(tempPins.new)) { setErrorMsg('PIN must be 4 numeric digits.'); return; }
       const fakePin = await getFakePin();

@@ -4,7 +4,79 @@ import { getDB } from './database';
 import { getActiveVaultKey, ensureVaultKey } from './storage'; 
 import { CryptoEngine } from './cryptoEngine';
 
-const VAULT_DIR = FileSystem.documentDirectory + 'SafeLocker_Files/';
+export const VAULT_DIR = FileSystem.documentDirectory + 'SafeLocker_Files/';
+
+export const resolveVaultFileUri = async (file) => {
+    if (!file) return null;
+    const rawUri = file.uri ? String(file.uri) : '';
+    const normUri = rawUri && !rawUri.startsWith('file://') && !rawUri.startsWith('content://') ? `file://${rawUri}` : rawUri;
+
+    const candidates = new Set();
+    if (rawUri) candidates.add(rawUri);
+    if (normUri) {
+        candidates.add(normUri);
+        try { candidates.add(encodeURI(normUri)); } catch (e) {}
+        try { candidates.add(decodeURI(normUri)); } catch (e) {}
+    }
+
+    const baseFromUri = normUri ? normUri.split('/').pop() : '';
+    if (baseFromUri) {
+        candidates.add(`${VAULT_DIR}${baseFromUri}`);
+        try { candidates.add(`${VAULT_DIR}${decodeURIComponent(baseFromUri)}`); } catch (e) {}
+    }
+    if (file.id && file.extension) {
+        candidates.add(`${VAULT_DIR}${file.id}.${String(file.extension).toLowerCase()}`);
+    }
+
+    let foundUri = null;
+    for (const uri of candidates) {
+        try {
+            const info = await FileSystem.getInfoAsync(uri);
+            if (info.exists && !info.isDirectory) {
+                foundUri = info.uri || uri;
+                break;
+            }
+        } catch (e) {}
+    }
+
+    // Last resort: scan SafeLocker_Files/ for any file matching this record's ID prefix
+    if (!foundUri && file.id) {
+        try {
+            const entries = await FileSystem.readDirectoryAsync(VAULT_DIR);
+            const match = entries.find(name => name.startsWith(`${file.id}.`) || name === file.id);
+            if (match) {
+                const testUri = `${VAULT_DIR}${match}`;
+                const info = await FileSystem.getInfoAsync(testUri);
+                if (info.exists && !info.isDirectory) foundUri = info.uri || testUri;
+            }
+        } catch (e) {}
+    }
+
+    // Self-heal stale SQLite URI permanently once recovered
+    if (foundUri && file.id && foundUri !== file.uri) {
+        try {
+            const db = getDB();
+            if (db) db.runSync(`UPDATE files SET uri = ? WHERE id = ?`, [foundUri, String(file.id)]);
+        } catch (e) {}
+    }
+
+    return foundUri;
+};
+
+let lastTrashPurgeTs = 0;
+export const purgeExpiredTrash = async () => {
+    const now = Date.now();
+    if (now - lastTrashPurgeTs < 60000) return;
+    lastTrashPurgeTs = now;
+    try {
+        const db = getDB();
+        if (!db) return;
+        const rows = db.getAllSync(`SELECT id, uri, trashed_at FROM files WHERE is_trashed = 1`) || [];
+        const expired = rows.filter(r => r.trashed_at && (now - new Date(r.trashed_at).getTime()) >= 30 * 24 * 60 * 60 * 1000);
+        if (expired.length === 0) return;
+        await performBulkAction('delete_forever', expired.map(r => r.id));
+    } catch (e) {}
+};
 
 // 🚀 ULTRA-FAST RAM CACHE
 const memoryCache = {
@@ -108,14 +180,23 @@ export const getFiles = async (folderName = 'All', searchQuery = '', folderId = 
            params.push(folderId); 
        }
        
+       purgeExpiredTrash();
        const rows = db.getAllSync(query, params) || [];
        
-       let files = rows.map(r => ({ 
-           ...r, 
-           size: Number(r.size) || 0,
-           extension: r.extension || 'file',
-           name: getCachedFileName(r.id, r.name_enc, key) 
-       }));
+       let files = rows.map(r => {
+           let safeUri = r.uri;
+           if (safeUri && !safeUri.startsWith(VAULT_DIR) && safeUri.includes('SafeLocker_Files/')) {
+               const fname = safeUri.split('SafeLocker_Files/').pop();
+               if (fname) safeUri = `${VAULT_DIR}${fname}`;
+           }
+           return { 
+               ...r, 
+               uri: safeUri,
+               size: Number(r.size) || 0,
+               extension: r.extension || 'file',
+               name: getCachedFileName(r.id, r.name_enc, key) 
+           };
+       });
 
        if (searchQuery) {
            const lowerQ = searchQuery.toLowerCase();
@@ -134,11 +215,12 @@ export const createFolder = async (name, color = '#6C5CE7') => {
        const key = getActiveVaultKey() || (await ensureVaultKey());
        if (!db || !key) return false;
        
-       const id = 'fold_' + Date.now();
+       const id = `fold_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
        const name_enc = safeEncrypt(name, key);
+       const safeColor = typeof color === 'string' && color.startsWith('#') ? color : '#6C5CE7';
        db.runSync(
            `INSERT INTO folders (id, name_enc, color, created_at) VALUES (?, ?, ?, ?)`, 
-           [id, name_enc, String(color || '#6C5CE7'), new Date().toISOString()]
+           [id, name_enc, safeColor, new Date().toISOString()]
        );
        
        memoryCache.folders[id] = name;
@@ -259,8 +341,8 @@ export const processSingleFile = async (file, folderId = null, actionOpts = null
         // 🚀 NO NESTED TRANSACTION LOCK: Direct atomic query
         if (replaceId) {
             db.runSync(
-                `UPDATE files SET name_enc = ?, uri = ?, size = ?, updated_at = ? WHERE id = ?`,
-                [encryptedName, newUri, safeSize, nowIso, id]
+                `UPDATE files SET name_enc = ?, uri = ?, size = ?, extension = ?, mime_type = ?, updated_at = ? WHERE id = ?`,
+                [encryptedName, newUri, safeSize, ext, safeMime, nowIso, id]
             );
         } else {
             db.runSync(

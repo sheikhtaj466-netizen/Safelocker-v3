@@ -2,7 +2,7 @@
   "expo": {
     "name": "SafeLocker",
     "slug": "safelocker",
-    "version": "3.0.0",
+    "version": "3.0.1",
     "orientation": "portrait",
     "icon": "./assets/Safelocker2.png",
     "userInterfaceStyle": "automatic",
@@ -20,7 +20,7 @@
       "bundleIdentifier": "com.sheikhtaj.safelocker"
     },
     "android": {
-      "versionCode": 3,
+      "versionCode": 4,
       "adaptiveIcon": {
         "foregroundImage": "./assets/Safelocker2.png",
         "backgroundColor": "#020617"
